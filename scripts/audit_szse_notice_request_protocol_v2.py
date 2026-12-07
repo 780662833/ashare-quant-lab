@@ -19,8 +19,8 @@ DEFAULT_SCAN_DIRS = (
     ROOT / "reports" / "szse_js_loader_chain" / "assets",
     ROOT / "reports" / "szse_notice_api_evidence",
 )
-ENDPOINT_RE = re.compile(r"""["'`]([^"'\`\s]*?/api/disc/[^"'\`\s]*)["'`]""", re.I)
-API_PATH_RE = re.compile(r"""(?:/api/disc/|disc_path\s*\+\s*["'][^"']*?/)([A-Za-z0-9_./-]+)""", re.I)
+ENDPOINT_RE = re.compile(r"""["'](/api/disc/[^"']+)["']""", re.I)
+DISC_PATH_RE = re.compile(r"""disc_path\s*\+\s*["']([^"']+)["']""", re.I)
 PARAM_RE = re.compile(r"""\b(stock|seDate|channelCode|pageSize|pageNum|plateCode|bigIndustryCode|bigCategoryId|smallCategoryId|searchKey|annType)\b""")
 TERMS = (
     "DisclosureTable", "DisclosureQuery", "searchResultCommon",
@@ -68,13 +68,17 @@ def scan_source(path: Path, root: Path) -> dict[str, Any]:
             term_hits[term] = hits
 
     endpoint_hits = []
-    for match in ENDPOINT_RE.finditer(source):
-        endpoint_hits.append({
-            "candidate_url": match.group(1),
-            "line": source.count("\n", 0, match.start()) + 1,
-            "context": excerpt(source, match.start(), 500),
-            "evidence_class": "literal_endpoint_string",
-        })
+    for pattern, evidence_class in ((ENDPOINT_RE, "literal_endpoint_string"), (DISC_PATH_RE, "disc_path_relative_endpoint")):
+        for match in pattern.finditer(source):
+            suffix = match.group(1)
+            candidate = suffix if suffix.startswith("/api/disc/") else "/api/disc" + (suffix if suffix.startswith("/") else "/" + suffix)
+            endpoint_hits.append({
+                "candidate_url": candidate,
+                "source_expression": match.group(0),
+                "line": source.count("\\n", 0, match.start()) + 1,
+                "context": excerpt(source, match.start(), 500),
+                "evidence_class": evidence_class,
+            })
 
     parameter_hits: dict[str, list[dict[str, Any]]] = {}
     for match in PARAM_RE.finditer(source):
