@@ -75,7 +75,7 @@ def scan_source(path: Path, root: Path) -> dict[str, Any]:
             endpoint_hits.append({
                 "candidate_url": candidate,
                 "source_expression": match.group(0),
-                "line": source.count("\\n", 0, match.start()) + 1,
+                "line": source.count("\n", 0, match.start()) + 1,
                 "context": excerpt(source, match.start(), 500),
                 "evidence_class": evidence_class,
             })
