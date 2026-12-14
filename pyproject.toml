@@ -21,6 +21,9 @@ research = [
   "lightgbm>=4.5,<5",
   "pyqlib>=0.9.6",
 ]
+chan = [
+  "czsc>=1.0.1,<2",
+]
 dev = [
   "pytest>=8.3,<9",
   "pytest-cov>=6,<7",
