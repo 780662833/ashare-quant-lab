@@ -29,10 +29,10 @@ def filter_target_board_universe(
     if universe[symbol_column].null_count():
         raise ChanUniverseError("Universe contains null instrument identifiers")
     symbols = universe[symbol_column].cast(pl.String, strict=True)
-    malformed = universe.filter(~symbols.str.contains(r"^\d{6}\.(SH|SZ)$"))
+    malformed = universe.filter(~symbols.str.contains(r"^\d{6}\.(SH|SZ|BJ)$"))
     if malformed.height:
         raise ChanUniverseError(
-            "Universe contains non-canonical SH/SZ symbols: "
+            "Universe contains non-canonical exchange symbols: "
             f"{malformed[symbol_column].head(5).to_list()}"
         )
     return (
