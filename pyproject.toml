@@ -25,7 +25,7 @@ chan = [
   "czsc>=1.0.1,<2",
 ]
 wencai = [
-  "pywencai>=0.13.1,<0.14",
+  "pywencai @ git+https://github.com/houying12/pywencai-fix.git@93c7712cbbc8d256d01b3e97f797a794821e8388",
 ]
 dev = [
   "pytest>=8.3,<9",
