@@ -51,6 +51,7 @@ def test_wencai_results_are_intersected_with_pit_universe(pit_universe):
     assert calls["query"] == "非ST股票"
     assert calls["query_type"] == "stock"
     assert calls["loop"] == 2
+    assert calls["perpage"] == 100
     assert calls["cookie"] == "test-cookie"
 
 
