@@ -154,6 +154,8 @@ def query_wencai_candidates(
             log=False,
             request_params=dict(request_params or {}),
         )
+    except WencaiScreeningError:
+        raise
     except Exception as exc:
         # Do not include exception repr: third-party errors may contain request
         # headers or credential-bearing URLs.
