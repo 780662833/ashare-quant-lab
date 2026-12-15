@@ -148,6 +148,7 @@ def query_wencai_candidates(
             query_type="stock",
             cookie=effective_cookie,
             loop=max_pages,
+            perpage=100,
             retry=retry,
             sleep=page_sleep_seconds,
             log=False,
@@ -165,6 +166,11 @@ def query_wencai_candidates(
             "pywencai returned an unsupported result type; expected a tabular DataFrame"
         )
     columns = [str(column) for column in frame.columns]
+    if len(frame) >= max_pages * 100:
+        raise WencaiScreeningError(
+            f"pywencai reached the configured page cap ({max_pages} x 100 rows); "
+            "result completeness is unknown. Increase max_pages or narrow the query."
+        )
     if len(frame) == 0:
         if not allow_empty:
             raise WencaiScreeningError(
@@ -190,10 +196,10 @@ def query_wencai_candidates(
             malformed_count += 1
         else:
             normalized.append(symbol)
-    if returned_values and malformed_count == len(returned_values):
+    if malformed_count:
         raise WencaiScreeningError(
-            f"All {malformed_count} values in Wencai code column {resolved_column!r} "
-            "were malformed or outside the supported SH/SZ code formats"
+            f"{malformed_count} of {len(returned_values)} values in Wencai code column "
+            f"{resolved_column!r} were malformed or outside the supported SH/SZ code formats"
         )
 
     unique_symbols = tuple(dict.fromkeys(normalized))
