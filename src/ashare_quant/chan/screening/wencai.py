@@ -102,7 +102,7 @@ def query_wencai_candidates(
     cookie: str | None = None,
     code_column: str | None = None,
     universe_column: str = "instrument",
-    max_pages: int = 5,
+    max_pages: int = 1,
     retry: int = 2,
     page_sleep_seconds: float = 1.0,
     request_params: Mapping[str, Any] | None = None,
@@ -119,8 +119,12 @@ def query_wencai_candidates(
         raise ValueError("query must be a non-empty Wencai natural-language condition")
     if universe_column not in pit_universe.columns:
         raise ValueError(f"PIT universe is missing column {universe_column!r}")
-    if max_pages < 1:
-        raise ValueError("max_pages must be >= 1")
+    if max_pages != 1:
+        raise ValueError(
+            "The pinned pywencai-fix API does not expose a reliable pagination receipt; "
+            "multi-page mode is disabled to prevent silently accepting partial results. "
+            "Narrow the Wencai query so it returns fewer than 100 rows."
+        )
     if retry < 0:
         raise ValueError("retry must be >= 0")
     if page_sleep_seconds < 0:
@@ -147,7 +151,7 @@ def query_wencai_candidates(
             query=query.strip(),
             query_type="stock",
             cookie=effective_cookie,
-            loop=max_pages,
+            loop=1,
             perpage=100,
             retry=retry,
             sleep=page_sleep_seconds,
@@ -168,10 +172,11 @@ def query_wencai_candidates(
             "pywencai returned an unsupported result type; expected a tabular DataFrame"
         )
     columns = [str(column) for column in frame.columns]
-    if len(frame) >= max_pages * 100:
+    if len(frame) >= 100:
         raise WencaiScreeningError(
-            f"pywencai reached the configured page cap ({max_pages} x 100 rows); "
-            "result completeness is unknown. Increase max_pages or narrow the query."
+            "pywencai reached the 100-row single-page limit; result completeness is unknown. "
+            "Narrow the Wencai query. Multi-page mode is intentionally disabled because "
+            "pywencai-fix can return a partial DataFrame when a later page fails."
         )
     if len(frame) == 0:
         if not allow_empty:
