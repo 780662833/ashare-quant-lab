@@ -9,6 +9,11 @@ from ashare_quant.chan.screening.wencai import (
 )
 
 
+class FakeSeries(list):
+    def tolist(self):
+        return list(self)
+
+
 class FakeFrame:
     def __init__(self, columns: dict[str, list[object]]) -> None:
         self._columns = columns
@@ -19,18 +24,7 @@ class FakeFrame:
         return self._length
 
     def __getitem__(self, name: str):
-        return self._columns[name]
-
-
-class FakeSeries(list):
-    def tolist(self):
-        return list(self)
-
-
-def frame_factory(columns: dict[str, list[object]]) -> FakeFrame:
-    frame = FakeFrame(columns)
-    frame.__class__.__getitem__ = lambda self, name: FakeSeries(self._columns[name])
-    return frame
+        return FakeSeries(self._columns[name])
 
 
 @pytest.fixture
@@ -45,7 +39,7 @@ def test_wencai_results_are_intersected_with_pit_universe(pit_universe):
 
     def getter(**kwargs):
         calls.update(kwargs)
-        return frame_factory({"股票代码": ["600000", "000001.SZ", "430047.BJ", "600000"]})
+        return FakeFrame({"股票代码": ["600000", "000001.SZ", "430047.BJ", "600000"]})
 
     result = query_wencai_candidates(
         "非ST股票", pit_universe, cookie="test-cookie", getter=getter, max_pages=2
@@ -67,7 +61,7 @@ def test_missing_cookie_fails_before_network(pit_universe, monkeypatch):
     def getter(**kwargs):
         nonlocal called
         called = True
-        return frame_factory({"股票代码": ["600000"]})
+        return FakeFrame({"股票代码": ["600000"]})
 
     with pytest.raises(WencaiScreeningError, match="Missing iWencai cookie"):
         query_wencai_candidates("非ST股票", pit_universe, getter=getter)
@@ -76,7 +70,7 @@ def test_missing_cookie_fails_before_network(pit_universe, monkeypatch):
 
 def test_empty_result_fails_closed_by_default(pit_universe):
     def getter(**kwargs):
-        return frame_factory({"股票代码": []})
+        return FakeFrame({"股票代码": []})
 
     with pytest.raises(WencaiScreeningError, match="empty result"):
         query_wencai_candidates("不存在的条件", pit_universe, cookie="x", getter=getter)
@@ -84,7 +78,7 @@ def test_empty_result_fails_closed_by_default(pit_universe):
 
 def test_ambiguous_code_columns_require_explicit_selection(pit_universe):
     def getter(**kwargs):
-        return frame_factory({"股票代码": ["600000"], "证券代码": ["600000"]})
+        return FakeFrame({"股票代码": ["600000"], "证券代码": ["600000"]})
 
     with pytest.raises(WencaiScreeningError, match="uniquely identify"):
         query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
@@ -92,7 +86,7 @@ def test_ambiguous_code_columns_require_explicit_selection(pit_universe):
 
 def test_unmatched_results_fail_closed(pit_universe):
     def getter(**kwargs):
-        return frame_factory({"股票代码": ["430047.BJ"]})
+        return FakeFrame({"股票代码": ["430047.BJ"]})
 
     with pytest.raises(WencaiScreeningError, match="none matched"):
         query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
