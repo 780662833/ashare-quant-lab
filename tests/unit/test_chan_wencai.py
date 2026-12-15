@@ -42,7 +42,7 @@ def test_wencai_results_are_intersected_with_pit_universe(pit_universe):
         return FakeFrame({"股票代码": ["600000", "000001.SZ", "430047.BJ", "600000"]})
 
     result = query_wencai_candidates(
-        "非ST股票", pit_universe, cookie="test-cookie", getter=getter, max_pages=2
+        "非ST股票", pit_universe, cookie="test-cookie", getter=getter
     )
 
     assert result.matched_symbols == ("600000.SH", "000001.SZ")
@@ -50,7 +50,7 @@ def test_wencai_results_are_intersected_with_pit_universe(pit_universe):
     assert result.returned_rows == 4
     assert calls["query"] == "非ST股票"
     assert calls["query_type"] == "stock"
-    assert calls["loop"] == 2
+    assert calls["loop"] == 1
     assert calls["perpage"] == 100
     assert calls["cookie"] == "test-cookie"
 
@@ -100,3 +100,19 @@ def test_query_exception_does_not_expose_exception_text(pit_universe):
     with pytest.raises(WencaiScreeningError) as error:
         query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
     assert "secret-value" not in str(error.value)
+
+
+
+def test_single_page_limit_fails_closed(pit_universe):
+    def getter(**kwargs):
+        return FakeFrame({"股票代码": [f"{600000 + i:06d}" for i in range(100)]})
+
+    with pytest.raises(WencaiScreeningError, match="100-row single-page limit"):
+        query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
+
+
+def test_multi_page_mode_is_rejected(pit_universe):
+    with pytest.raises(ValueError, match="multi-page mode is disabled"):
+        query_wencai_candidates(
+            "条件", pit_universe, cookie="x", getter=lambda **kwargs: None, max_pages=2
+        )
