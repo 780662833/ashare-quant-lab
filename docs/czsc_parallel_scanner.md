@@ -42,7 +42,7 @@ The scanner can optionally call the community `pywencai` package before loading 
 - The original pywencai distribution uses Node.js 16+ for JavaScript token generation; install Node.js separately and validate the local runtime before enabling live queries.
 - Use `load_daily_scan_input(..., wencai_query="...")` to enable the pre-screen. With no query, the existing CNEquity-only flow is unchanged.
 - The query result is intersected with the CNEquity date-specific PIT universe and board allowlist. Only the intersection is passed to the daily-bar reader.
-- Query errors, ambiguous code columns, malformed codes, and empty results fail closed by default. There is no silent fallback to the full universe or a different provider.
+- Query errors, ambiguous code columns, malformed codes, and empty results fail closed by default. A result that reaches the configured page cap is treated as potentially truncated and also fails closed. There is no silent fallback to the full universe or a different provider.
 - The adapter records the query text/hash, fetch time, returned row count, normalized symbols and PIT intersection. It does not record Cookie material.
 - Keep requests low-frequency and use a bounded page count. Do not parallelize per-symbol queries or use pywencai as a high-frequency market-data feed.
 
