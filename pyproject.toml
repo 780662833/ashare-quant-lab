@@ -21,11 +21,20 @@ research = [
   "lightgbm>=4.5,<5",
   "pyqlib>=0.9.6",
 ]
+chan = [
+  "czsc>=1.0.1,<2",
+]
+wencai = [
+  "pywencai @ git+https://github.com/houying12/pywencai-fix.git@93c7712cbbc8d256d01b3e97f797a794821e8388",
+]
 dev = [
   "pytest>=8.3,<9",
   "pytest-cov>=6,<7",
   "ruff>=0.9,<1",
 ]
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ashare_quant"]
