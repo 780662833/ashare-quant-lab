@@ -6,6 +6,10 @@ from typing import Any
 
 import polars as pl
 
+from ashare_quant.chan.screening.wencai import (
+    WencaiScreeningResult,
+    query_wencai_candidates,
+)
 from ashare_quant.chan.universe import filter_target_board_universe
 from ashare_quant.data.cne_adapter import CNEquityAdapter
 
@@ -22,6 +26,7 @@ class DailyScanInput:
     missing_close_symbols: tuple[str, ...]
     source_receipts: tuple[dict[str, Any], ...]
     source_revisions: tuple[tuple[str, str | int], ...]
+    wencai_screening: WencaiScreeningResult | None = None
 
 
 def load_daily_scan_input(
@@ -29,10 +34,19 @@ def load_daily_scan_input(
     *,
     start_date: str,
     signal_date: str,
+    wencai_query: str | None = None,
+    wencai_cookie: str | None = None,
+    wencai_code_column: str | None = None,
+    wencai_max_pages: int = 5,
 ) -> DailyScanInput:
-    """Load an after-close daily scan panel using only the existing CNEquity adapter.
+    """Load an after-close daily scan panel, optionally prefiltered by iWencai.
 
-    The function never reads local Parquet files directly, writes to the lake,
+    The CNEquity PIT universe remains authoritative. When wencai_query is
+    supplied, live pywencai candidates are intersected with that universe before
+    bars are loaded. The query result is not a historical universe and must not
+    be used to reconstruct prior-date backtests.
+
+    This function never reads local Parquet files directly, writes to the lake,
     backfills history, or silently fills missing bars. The caller must schedule
     it only after the exchange session is complete.
     """
@@ -47,6 +61,29 @@ def load_daily_scan_input(
     universe = filter_target_board_universe(admitted)
     if universe.is_empty():
         raise ChanScanDataError(f"No target-board securities admitted on {signal_date}")
+
+    screening_result: WencaiScreeningResult | None = None
+    if wencai_query is not None:
+        try:
+            screening_result = query_wencai_candidates(
+                wencai_query,
+                universe,
+                cookie=wencai_cookie,
+                code_column=wencai_code_column,
+                max_pages=wencai_max_pages,
+            )
+        except Exception as exc:
+            raise ChanScanDataError(
+                f"iWencai screening failed; refusing to continue with an unfiltered universe: "
+                f"{type(exc).__name__}"
+            ) from exc
+        universe = universe.filter(
+            pl.col("instrument").cast(pl.String).is_in(list(screening_result.matched_symbols))
+        )
+        if universe.is_empty():
+            raise ChanScanDataError(
+                "iWencai returned no candidates in the CNEquity PIT target-board universe"
+            )
 
     symbols = universe["instrument"].to_list()
     bars = adapter.daily_bars(symbols, start_date, signal_date)
@@ -98,8 +135,6 @@ def load_daily_scan_input(
         bars.filter(pl.col("date").cast(pl.String) == signal_date)["instrument"].to_list()
     )
     missing_close = tuple(sorted(set(symbols) - close_symbols))
-    # Keep all valid history for admitted symbols. A symbol without a closing
-    # bar is reported separately and must not be analyzed as if it had a signal.
     bars = bars.filter(pl.col("instrument").is_in(list(close_symbols))).sort(
         ["instrument", "date"]
     )
@@ -110,4 +145,5 @@ def load_daily_scan_input(
         missing_close_symbols=missing_close,
         source_receipts=tuple(adapter.source_receipts),
         source_revisions=tuple(sorted(adapter.source_revision_map.items())),
+        wencai_screening=screening_result,
     )
