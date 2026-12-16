@@ -105,7 +105,7 @@ def _is_st_name(value: Any) -> bool:
     if value is None:
         return False
     name = str(value).strip().upper().replace(" ", "")
-    return re.match(r"^(?:\\*?ST|S\\*?ST)", name) is not None
+    return re.match(r"^(?:\*?ST|S\*?ST)", name) is not None
 
 
 def _default_getter(**kwargs: Any) -> Any:
