@@ -17,8 +17,8 @@ from typing import Any
 import polars as pl
 
 from ashare_quant.chan.engine import build_czsc_daily_analyzer
-from ashare_quant.data.cne_adapter import CNEquityAdapter
 from ashare_quant.chan.universe import BOARD_PREFIXES, filter_target_board_universe
+from ashare_quant.data.cne_adapter import CNEquityAdapter
 
 
 def _stable_sample(symbols: list[str], count: int) -> list[str]:
@@ -76,8 +76,8 @@ def run_diagnostic(
 ) -> dict[str, Any]:
     if start_date > as_of_date:
         raise ValueError("--start-date must be <= --as-of-date")
-    if per_board < 1 or per_board > 20:
-        raise ValueError("--per-board must be between 1 and 20")
+    if per_board < 1 or per_board > 5:
+        raise ValueError("--per-board must be between 1 and 5 (maximum 20 symbols total)")
 
     report: dict[str, Any] = {
         "schema_version": 1,
@@ -194,7 +194,7 @@ def run_diagnostic(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", default=r"F:\\cnequity")
+    parser.add_argument("--data-root", default=r"F:\cnequity")
     parser.add_argument("--start-date", default="2026-01-01")
     parser.add_argument("--as-of-date", default="2026-11-20")
     parser.add_argument("--per-board", type=int, default=5)
@@ -223,7 +223,7 @@ def main() -> int:
 
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\\n", encoding="utf-8")
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
     print(json.dumps(report.get("summary", report), ensure_ascii=False, indent=2, default=str))
     print(f"REPORT: {output}")
     return 0 if report.get("summary", {}).get("status") == "PASS" else 1
