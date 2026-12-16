@@ -14,7 +14,7 @@ from ashare_quant.research.cnequity_assembler import (
 
 START = "2024-01-02"
 END = "2024-01-05"
-PROFILE = "cn_a_sh_sz_research_v1"
+PROFILE = "cn_a_sh_sz_wencai_screened_v1"
 
 def _fixtures():
     sessions = [START, "2024-01-03", "2024-01-04", END]
