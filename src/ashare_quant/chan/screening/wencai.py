@@ -220,6 +220,14 @@ def query_wencai_candidates(
             raw_names = frame[name_column].tolist()
             if len(raw_codes) != len(raw_names):
                 raise WencaiScreeningError("Wencai code/name columns have different row counts")
+            if any(
+                name is None or not str(name).strip()
+                or str(name).strip().lower() in {"nan", "none"}
+                for name in raw_names
+            ):
+                raise WencaiScreeningError(
+                    "Wencai stock-name column contains missing values; ST status cannot be verified"
+                )
             excluded_st_rows = sum(1 for name in raw_names if _is_st_name(name))
             returned_values = [
                 code for code, name in zip(raw_codes, raw_names, strict=True)
