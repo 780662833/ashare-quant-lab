@@ -77,6 +77,7 @@ def test_pit_coverage_rejects_reconstructed_or_unknown_rows():
 
 
 def test_historical_universe_gate_skips_st_evidence_and_keeps_delisting_checks(monkeypatch, tmp_path):
+    monkeypatch.delitem(sys.modules, "cnequity.quality.st_coverage", raising=False)
     day = date(2024, 1, 2)
     package = ModuleType("cnequity")
     package.__path__ = []
