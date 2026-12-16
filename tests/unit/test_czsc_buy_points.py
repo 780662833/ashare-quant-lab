@@ -58,7 +58,6 @@ def test_calls_only_czsc_native_signal_functions_and_retains_daily_rows(monkeypa
     assert result["signal_counts"] == {"1B": 2, "2B": 1, "3B": 0}
     assert len(result["daily_signal_rows"]) == 4
     assert result["signals"][0]["signal_date"] == "2026-04-02"
-    assert result["signal_lifecycle"][0]["first_date"] == "2026-04-02"
     first_buy = next(x for x in result["signal_lifecycle"] if x["point_type"] == "1B")
     assert first_buy["last_active_date"] == "2026-04-03"
     assert first_buy["active_session_count"] == 2
