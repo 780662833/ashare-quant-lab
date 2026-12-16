@@ -39,7 +39,7 @@ def test_wencai_results_are_intersected_with_pit_universe(pit_universe):
 
     def getter(**kwargs):
         calls.update(kwargs)
-        return FakeFrame({"股票代码": ["600000", "000001.SZ", "430047.BJ", "600000"]})
+        return FakeFrame({"股票代码": ["600000", "000001.SZ", "430047.BJ", "600000"], "股票简称": ["浦发银行", "平安银行", "示例股份", "浦发银行"]})
 
     result = query_wencai_candidates(
         "非ST股票", pit_universe, cookie="test-cookie", getter=getter
@@ -48,7 +48,9 @@ def test_wencai_results_are_intersected_with_pit_universe(pit_universe):
     assert result.matched_symbols == ("600000.SH", "000001.SZ")
     assert result.unmatched_symbols == ("430047.BJ",)
     assert result.returned_rows == 4
-    assert calls["query"] == "非ST股票"
+    assert calls["query"] == "非ST股票 股票简称不包含ST"
+    assert result.effective_query == calls["query"]
+    assert result.excluded_st_rows == 0
     assert calls["query_type"] == "stock"
     assert calls["loop"] == 1
     assert calls["perpage"] == 100
@@ -62,7 +64,7 @@ def test_missing_cookie_fails_before_network(pit_universe, monkeypatch):
     def getter(**kwargs):
         nonlocal called
         called = True
-        return FakeFrame({"股票代码": ["600000"]})
+        return FakeFrame({"股票代码": ["600000"], "股票简称": ["浦发银行"]})
 
     with pytest.raises(WencaiScreeningError, match="Missing iWencai cookie"):
         query_wencai_candidates("非ST股票", pit_universe, getter=getter)
@@ -79,7 +81,7 @@ def test_empty_result_fails_closed_by_default(pit_universe):
 
 def test_ambiguous_code_columns_require_explicit_selection(pit_universe):
     def getter(**kwargs):
-        return FakeFrame({"股票代码": ["600000"], "证券代码": ["600000"]})
+        return FakeFrame({"股票代码": ["600000"], "证券代码": ["600000"], "股票简称": ["浦发银行"]})
 
     with pytest.raises(WencaiScreeningError, match="uniquely identify"):
         query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
@@ -87,7 +89,7 @@ def test_ambiguous_code_columns_require_explicit_selection(pit_universe):
 
 def test_unmatched_results_fail_closed(pit_universe):
     def getter(**kwargs):
-        return FakeFrame({"股票代码": ["430047.BJ"]})
+        return FakeFrame({"股票代码": ["430047.BJ"], "股票简称": ["示例股份"]})
 
     with pytest.raises(WencaiScreeningError, match="none matched"):
         query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
@@ -108,6 +110,42 @@ def test_single_page_limit_fails_closed(pit_universe):
         return FakeFrame({"股票代码": [f"{600000 + i:06d}" for i in range(100)]})
 
     with pytest.raises(WencaiScreeningError, match="100-row single-page limit"):
+        query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
+
+
+
+
+def test_wencai_excludes_st_and_star_st_names_locally(pit_universe):
+    def getter(**kwargs):
+        return FakeFrame({
+            "股票代码": ["600000.SH", "000001.SZ", "300750.SZ"],
+            "股票简称": ["ST示例", "*ST示例", "宁德时代"],
+        })
+
+    result = query_wencai_candidates(
+        "今日涨幅大于0%的股票", pit_universe, cookie="x", getter=getter
+    )
+    assert result.excluded_st_rows == 2
+    assert result.unique_returned_symbols == ("300750.SZ",)
+    assert result.matched_symbols == ("300750.SZ",)
+
+
+def test_wencai_requires_stock_name_column_for_st_filter(pit_universe):
+    def getter(**kwargs):
+        return FakeFrame({"股票代码": ["600000"]})
+
+    with pytest.raises(WencaiScreeningError, match="stock-name column required"):
+        query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
+
+
+def test_wencai_fails_closed_when_all_rows_are_st(pit_universe):
+    def getter(**kwargs):
+        return FakeFrame({
+            "股票代码": ["600000", "000001"],
+            "股票简称": ["ST示例", "*ST示例"],
+        })
+
+    with pytest.raises(WencaiScreeningError, match="All returned Wencai rows"):
         query_wencai_candidates("条件", pit_universe, cookie="x", getter=getter)
 
 

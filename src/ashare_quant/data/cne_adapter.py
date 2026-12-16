@@ -11,7 +11,8 @@ from typing import Any, Mapping
 
 import polars as pl
 
-RESEARCH_PROFILE = "cn_a_sh_sz_research_v1"
+RESEARCH_PROFILE = "cn_a_sh_sz_wencai_screened_v1"
+CN_EQUITY_UNIVERSE = "all_a_sh_sz"
 PIT_EVIDENCE_COLUMNS = {"pit_is_exact", "pit_quality"}
 
 
@@ -256,7 +257,7 @@ class CNEquityAdapter:
             raise ValueError("start_date must be <= end_date")
         frame = self._load(
             "daily_bars", start=start_date, end=end_date, symbols=instruments,
-            adjust="hfq", strict_adj=True, profile=self.profile, strict_universe=True,
+            adjust="hfq", strict_adj=True, universe=CN_EQUITY_UNIVERSE, strict_universe=False,
         )
         if frame.is_empty():
             raise CNEquityDataError(f"No daily_bars for {start_date}..{end_date}")
@@ -271,10 +272,18 @@ class CNEquityAdapter:
         return self._canonical_bars(frame)
 
     def point_in_time_universe(self, as_of_date: str) -> pl.DataFrame:
-        """Return strict research-eligible SH/SZ securities on one date."""
+        """Return receipt-backed SH/SZ securities on one date without ST evidence.
+
+        Listing/delisting dates and per-date trading status remain enforced by
+        CNEquity's compatibility universe. Historical ST evidence is not
+        required; the downstream iWencai candidate query removes ST/*ST names.
+        """
         frame = self._load(
-            "daily_bars", start=as_of_date, end=as_of_date, profile=self.profile,
-            strict_universe=True,
+            "daily_bars",
+            start=as_of_date,
+            end=as_of_date,
+            universe=CN_EQUITY_UNIVERSE,
+            strict_universe=False,
         )
         if frame.is_empty():
             raise CNEquityDataError(
@@ -288,6 +297,41 @@ class CNEquityAdapter:
             raise CNEquityDataError("Universe evidence contains null keys")
         if frame.filter(pl.col("trade_date").cast(pl.String) != as_of_date).height:
             raise CNEquityDataError("Universe query returned rows outside requested as-of date")
+
+        symbols = sorted(frame["symbol"].unique().to_list())
+        status = self._load(
+            "trading_status", symbols=symbols, start=as_of_date, end=as_of_date
+        )
+        required_status = {"symbol", "trade_date", "is_trading", "status"}
+        missing_status = required_status.difference(status.columns)
+        if missing_status:
+            raise CNEquityDataError(
+                f"trading_status missing columns: {sorted(missing_status)}"
+            )
+        if status.is_empty():
+            raise CNEquityDataError("trading_status returned no evidence for the PIT universe")
+        if status.select(pl.struct(["symbol", "trade_date"]).is_duplicated().any()).item():
+            raise CNEquityDataError("trading_status contains duplicate symbol/date keys")
+        if status.filter(
+            pl.col("is_trading").is_null() | pl.col("status").is_null()
+        ).height:
+            raise CNEquityDataError("trading_status contains unknown trading state")
+        covered = set(status.filter(
+            pl.col("trade_date").cast(pl.String) == as_of_date
+        )["symbol"].to_list())
+        missing_symbols = sorted(set(symbols) - covered)
+        if missing_symbols:
+            raise CNEquityDataError(
+                f"trading_status missing {len(missing_symbols)} PIT symbol(s): "
+                f"{missing_symbols[:5]}"
+            )
+        nontrading = set(
+            status.filter(~pl.col("is_trading"))["symbol"].to_list()
+        )
+        if nontrading.intersection(symbols):
+            raise CNEquityDataError(
+                "daily_bars PIT universe contains symbols marked non-trading in trading_status"
+            )
         return (
             frame.select(pl.col("symbol").alias("instrument"))
             .unique()
@@ -347,7 +391,7 @@ class CNEquityAdapter:
         frame = self._load(
             "trading_status", symbols=instruments, start=start_date, end=end_date,
         )
-        required = {"symbol", "trade_date", "is_trading", "risk_warning", "status"}
+        required = {"symbol", "trade_date", "is_trading", "status"}
         missing = required.difference(frame.columns)
         if missing:
             raise CNEquityDataError(f"trading_status missing columns: {sorted(missing)}")
@@ -355,8 +399,10 @@ class CNEquityAdapter:
             raise CNEquityDataError("trading_status returned no evidence")
         if frame.select(pl.struct(["symbol", "trade_date"]).is_duplicated().any()).item():
             raise CNEquityDataError("trading_status contains duplicate symbol/date keys")
-        if frame["risk_warning"].null_count():
-            raise CNEquityDataError("trading_status risk_warning contains unknown/null states")
+        if frame.filter(
+            pl.col("is_trading").is_null() | pl.col("status").is_null()
+        ).height:
+            raise CNEquityDataError("trading_status contains unknown trading state")
         return frame.rename({"symbol": "instrument", "trade_date": "date"}).sort(
             ["instrument", "date"]
         )

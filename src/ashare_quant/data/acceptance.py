@@ -10,7 +10,8 @@ from typing import Any
 
 import polars as pl
 
-PROFILE = "cn_a_sh_sz_research_v1"
+PROFILE = "cn_a_sh_sz_wencai_screened_v1"
+CN_EQUITY_UNIVERSE = "all_a_sh_sz"
 DEFAULT_PIT_ITEMS = ("roe", "net_profit")
 
 
@@ -54,6 +55,86 @@ def _pit_coverage(
     return True, missing_pairs
 
 
+
+def _historical_universe_without_st(
+    config: Any, start: date, end: date, *, universe: str = CN_EQUITY_UNIVERSE
+) -> dict[str, Any]:
+    """Validate history without making historical ST evidence a data gate.
+
+    Listing/delisting identity, whole-market daily-bar continuity and the
+    catalogued-delisting audit remain mandatory. ST is deliberately not read
+    here; current candidate screening excludes ST/*ST through iWencai.
+    """
+    from cnequity.quality.delisted_coverage import delisted_coverage_report
+    from cnequity.query.calendar import list_trading_dates
+    from cnequity.query.parquet_scan import scan_parquet_root
+    from cnequity.query.universe import coverage_end_date, coverage_start_date
+
+    observed_start = coverage_start_date(config, "daily_bars")
+    observed_end = coverage_end_date(config, "daily_bars")
+    window_valid = (
+        observed_start is not None
+        and observed_end is not None
+        and observed_start <= start <= end <= observed_end
+    )
+    missing_sessions: list[date] = []
+    if window_valid:
+        expected = list_trading_dates(config, start, end)
+        bars = scan_parquet_root(
+            config.curated_root / "daily_bars",
+            partition_col="trade_date",
+            start=start,
+            end=end,
+            traded_only=True,
+            dataset="daily_bars",
+            meta_root=config.meta_root,
+        )
+        actual = set(
+            bars.select("trade_date").unique().collect(engine="streaming")["trade_date"].to_list()
+        )
+        missing_sessions = [session for session in expected if session not in actual]
+
+    delisted = delisted_coverage_report(config, start, end, universe=universe)
+    return {
+        "universe_ready": window_valid and not missing_sessions and bool(delisted.get("verified")),
+        "window": {"start": start.isoformat(), "end": end.isoformat()},
+        "observed_window": {
+            "start": observed_start.isoformat() if observed_start else None,
+            "end": observed_end.isoformat() if observed_end else None,
+        },
+        "checks": {
+            "daily_bars_window": {"passed": window_valid},
+            "daily_bars_interior_coverage": {
+                "passed": not missing_sessions,
+                "missing_sessions": len(missing_sessions),
+                "sample_sessions": [value.isoformat() for value in missing_sessions[:15]],
+            },
+            "historical_st_labels": {
+                "required": False,
+                "checked": False,
+                "policy": "ST/*ST exclusion is applied by iWencai at current candidate-screening time",
+            },
+            "delisted_universe": {
+                "passed": bool(delisted.get("verified")),
+                "report": delisted,
+            },
+        },
+        "blockers": [
+            *([] if window_valid else [{"check": "daily_bars_window", "code": "daily_bars_window_incomplete"}]),
+            *([] if not missing_sessions else [{
+                "check": "daily_bars_interior_coverage",
+                "code": "daily_bars_interior_gap",
+                "missing_sessions": len(missing_sessions),
+            }]),
+            *([] if delisted.get("verified") else [{
+                "check": "delisted_universe",
+                "code": "delisted_universe_unverified",
+                "report": delisted,
+            }]),
+        ],
+    }
+
+
 def run_acceptance(
     *,
     data_root: str | Path,
@@ -75,10 +156,8 @@ def run_acceptance(
     if not items:
         raise ValueError("pit_items must contain at least one documented item code")
 
-    from cnequity.query import load, load_with_receipt, resolve_config
+    from cnequity.query import load_with_receipt, resolve_config
     from cnequity.quality.factor_diagnostics import publish_factor_diagnostics
-    from cnequity.quality.historical_validity import historical_universe_validity
-    from cnequity.quality.trading_status_coverage import traded_status_evidence
 
     root = Path(data_root).expanduser().resolve()
     config = resolve_config(data_root=root)
@@ -89,6 +168,7 @@ def run_acceptance(
         "window": {"start": start.isoformat(), "end": end.isoformat()},
         "profile": profile,
         "pit_items": items,
+        "universe_policy": "SH/SZ A shares; historical ST evidence is not required; iWencai excludes ST/*ST at candidate screening.",
         "software": {
             "ashare_quant_lab": _safe_version("ashare-quant-lab"),
             "cnequity": _safe_version("cnequity"),
@@ -99,9 +179,11 @@ def run_acceptance(
         "training_dataset_unlocked": False,
     }
 
-    # 1. Historical listing/delisting/ST and whole-market session coverage.
+
+    # 1. Historical listing/delisting and whole-market session coverage.
+    # ST evidence is intentionally not queried or required by this project contract.
     try:
-        universe = historical_universe_validity(config, start, end, profile=profile)
+        universe = _historical_universe_without_st(config, start, end)
         universe_ok = bool(universe.get("universe_ready"))
         report["gates"].append(
             _gate(
@@ -109,29 +191,30 @@ def run_acceptance(
                 universe_ok,
                 {
                     "universe_ready": universe_ok,
-                    "observed_window": universe.get("window"),
-                    "supported_window": universe.get("supported_window"),
+                    "observed_window": universe.get("observed_window"),
                     "checks": universe.get("checks"),
                     "blockers": universe.get("blockers", []),
+                    "st_evidence_required": False,
                 },
             )
         )
-    except Exception as exc:  # retain a machine-readable FAIL report
+    except Exception as exc:
         report["gates"].append(
-            _gate("historical_universe", False, {"error": _error(exc)})
+            _gate("historical_universe", False, {"error": _error(exc), "st_evidence_required": False})
         )
 
-    # The profile read provides the research symbol scope. If its receipt is
-    # not replayable, a raw read may still collect diagnostic scope, but never
-    # upgrades the universe gate or unlocks research data.
+    # Use CNEquity's compatibility SH/SZ universe mechanics without its strict
+    # historical-ST receipt requirement. Listing/delisting dates and available
+    # per-date trading status still apply; the receipt remains replayable.
+    universe_read = None
     symbols: list[str] = []
     try:
         universe_read = load_with_receipt(
             "daily_bars",
             start=start.isoformat(),
             end=end.isoformat(),
-            profile=profile,
-            strict_universe=True,
+            universe=CN_EQUITY_UNIVERSE,
+            strict_universe=False,
             require_replayable=True,
             data_root=root,
         )
@@ -148,6 +231,8 @@ def run_acceptance(
                     "rows": universe_read.frame.height,
                     "receipt_id": universe_read.receipt.get("receipt_id"),
                     "replayable": universe_read.receipt.get("replayable") is True,
+                    "universe": CN_EQUITY_UNIVERSE,
+                    "strict_universe": False,
                 },
             )
         )
@@ -158,35 +243,21 @@ def run_acceptance(
             _gate(
                 "historical_universe_receipt",
                 False,
-                {"error": _error(exc), "reason": "strict/replayable profile read failed"},
+                {"error": _error(exc), "reason": "receipt-backed SH/SZ universe read failed"},
             )
         )
-        try:
-            raw = load("daily_bars", start=start.isoformat(), end=end.isoformat(), data_root=root)
-            if not raw.is_empty():
-                symbols = sorted(raw["symbol"].unique().to_list())
-        except Exception as raw_exc:
-            report["scope_error"] = _error(raw_exc)
+
 
     report["scope"] = {"symbols": len(symbols)}
-    if symbols:
-        try:
-            scope_bars = load(
-                "daily_bars",
-                start=start.isoformat(),
-                end=end.isoformat(),
-                symbols=symbols,
-                data_root=root,
-            )
-            report["scope"].update(
-                {
-                    "daily_bar_rows": scope_bars.height,
-                    "observed_start": str(scope_bars["trade_date"].min()),
-                    "observed_end": str(scope_bars["trade_date"].max()),
-                }
-            )
-        except Exception as exc:
-            report["scope"]["read_error"] = _error(exc)
+    if universe_read is not None and not universe_read.frame.is_empty():
+        scope_bars = universe_read.frame
+        report["scope"].update(
+            {
+                "daily_bar_rows": scope_bars.height,
+                "observed_start": str(scope_bars["trade_date"].min()),
+                "observed_end": str(scope_bars["trade_date"].max()),
+            }
+        )
 
     # 2. HFQ factor coverage plus a revision-bound historical diagnostic.
     try:
@@ -198,8 +269,8 @@ def run_acceptance(
             start=start.isoformat(),
             end=end.isoformat(),
             symbols=symbols,
-            profile=profile,
-            strict_universe=True,
+            universe=CN_EQUITY_UNIVERSE,
+            strict_universe=False,
             adjust="hfq",
             strict_adj=True,
             require_replayable=True,
@@ -280,38 +351,61 @@ def run_acceptance(
             _gate("point_in_time_fundamentals", False, {"error": _error(exc)})
         )
 
-    # 4. CNEquity's actual-print coverage report, scoped to SH/SZ common stocks.
+
+    # 4. Receipt-backed actual-print trading-status coverage.
+    # risk_warning/ST labels are deliberately not part of this gate.
     try:
-        evidence = traded_status_evidence(config, start=start, end=end).collect()
-        shsz = evidence.filter(pl.col("asset_class") == "sh_sz_stock")
-        eligible = shsz.filter(pl.col("exclusion").is_null())
-        missing_rows = eligible.filter(~pl.col("has_status")).height
-        unknown_st = eligible.filter(~pl.col("risk_warning_known")).height
-        contradictions = eligible.filter(pl.col("contradiction")).height
-        excluded = shsz.filter(pl.col("exclusion").is_not_null()).height
-        trading_ok = (
-            eligible.height > 0
-            and missing_rows == 0
-            and unknown_st == 0
-            and contradictions == 0
-            and excluded == 0
+        if not symbols or universe_read is None:
+            raise RuntimeError("No receipt-backed SH/SZ daily bars available for status audit")
+        status_read = load_with_receipt(
+            "trading_status",
+            start=start.isoformat(),
+            end=end.isoformat(),
+            symbols=symbols,
+            require_replayable=True,
+            data_root=root,
         )
+        status = status_read.frame
+        required_status = {"symbol", "trade_date", "is_trading", "status"}
+        missing_columns = required_status.difference(status.columns)
+        if missing_columns:
+            raise RuntimeError(f"trading_status missing columns: {sorted(missing_columns)}")
+        if status.is_empty():
+            raise RuntimeError("trading_status returned no evidence")
+        bar_keys = (
+            universe_read.frame
+            .filter(pl.col("volume").cast(pl.Float64) > 0)
+            .select("symbol", "trade_date")
+            .unique()
+        )
+        status_keys = status.select("symbol", "trade_date").unique()
+        missing_keys = bar_keys.join(status_keys, on=["symbol", "trade_date"], how="anti")
+        status_for_bars = bar_keys.join(status, on=["symbol", "trade_date"], how="inner")
+        unknown_status = status_for_bars.filter(
+            pl.col("is_trading").is_null() | pl.col("status").is_null()
+        ).height
+        contradictory = status_for_bars.filter(~pl.col("is_trading")).height
+        status_ok = (
+            bar_keys.height > 0
+            and not missing_keys.height
+            and unknown_status == 0
+            and contradictory == 0
+            and status_read.receipt.get("replayable") is True
+        )
+        report["receipts"]["trading_status"] = status_read.receipt
         report["gates"].append(
             _gate(
                 "trading_status",
-                trading_ok,
+                status_ok,
                 {
-                    "scope": "SH/SZ stocks with positive-volume daily bars",
-                    "traded_rows": eligible.height,
-                    "missing_status_rows": missing_rows,
-                    "unknown_risk_warning_rows": unknown_st,
-                    "contradictory_rows": contradictions,
-                    "excluded_or_unresolved_rows": excluded,
-                    "by_month": (
-                        eligible.group_by(pl.col("trade_date").dt.strftime("%Y-%m").alias("month"))
-                        .len().sort("month").to_dicts()
-                    ),
-                    "note": "Suspensions are non-trading states; this gate checks status evidence for actual prints.",
+                    "scope": "SH/SZ positive-volume daily bars",
+                    "traded_bar_keys": bar_keys.height,
+                    "missing_status_keys": missing_keys.height,
+                    "unknown_status_rows": unknown_status,
+                    "contradictory_nontrading_rows": contradictory,
+                    "receipt_id": status_read.receipt.get("receipt_id"),
+                    "replayable": status_read.receipt.get("replayable") is True,
+                    "risk_warning_checked": False,
                 },
             )
         )

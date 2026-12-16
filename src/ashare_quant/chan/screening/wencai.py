@@ -27,11 +27,14 @@ DEFAULT_CODE_COLUMNS = (
     "code",
     "股票代码(不复权)",
 )
+DEFAULT_NAME_COLUMNS = ("股票简称", "证券简称", "股票名称", "名称", "name")
+
 
 
 @dataclass(frozen=True, slots=True)
 class WencaiScreeningResult:
     query: str
+    effective_query: str
     query_sha256: str
     fetched_at: str
     code_column: str
@@ -39,6 +42,8 @@ class WencaiScreeningResult:
     unique_returned_symbols: tuple[str, ...]
     matched_symbols: tuple[str, ...]
     unmatched_symbols: tuple[str, ...]
+    name_column: str
+    excluded_st_rows: int
 
 
 def _canonical_symbol(value: Any) -> str | None:
@@ -83,6 +88,24 @@ def _resolve_code_column(columns: list[str], requested: str | None) -> str:
             "Set code_column explicitly after inspecting the returned schema."
         )
     return matches[0]
+
+
+def _resolve_name_column(columns: list[str]) -> str:
+    """Require a returned security-name field so ST labels can be checked locally."""
+    matches = [name for name in DEFAULT_NAME_COLUMNS if name in columns]
+    if len(matches) != 1:
+        raise WencaiScreeningError(
+            "Cannot uniquely identify the Wencai stock-name column required for "
+            f"ST/*ST exclusion. Candidates found: {matches}; available columns: {columns}."
+        )
+    return matches[0]
+
+
+def _is_st_name(value: Any) -> bool:
+    if value is None:
+        return False
+    name = str(value).strip().upper().replace(" ", "")
+    return re.match(r"^(?:\*?ST|S\*?ST)", name) is not None
 
 
 def _default_getter(**kwargs: Any) -> Any:
@@ -145,10 +168,11 @@ def query_wencai_candidates(
     if not universe_symbols:
         raise WencaiScreeningError("The supplied CNEquity PIT universe has no supported SH/SZ symbols")
 
+    effective_query = f"{query.strip()} 股票简称不包含ST"
     call_getter = getter or _default_getter
     try:
         frame = call_getter(
-            query=query.strip(),
+            query=effective_query,
             query_type="stock",
             cookie=effective_cookie,
             loop=1,
@@ -186,14 +210,39 @@ def query_wencai_candidates(
             )
         returned_values: list[Any] = []
         resolved_column = code_column or ""
+        name_column = ""
+        excluded_st_rows = 0
     else:
         resolved_column = _resolve_code_column(columns, code_column)
+        name_column = _resolve_name_column(columns)
         try:
-            returned_values = frame[resolved_column].tolist()
+            raw_codes = frame[resolved_column].tolist()
+            raw_names = frame[name_column].tolist()
+            if len(raw_codes) != len(raw_names):
+                raise WencaiScreeningError("Wencai code/name columns have different row counts")
+            if any(
+                name is None or not str(name).strip()
+                or str(name).strip().lower() in {"nan", "none"}
+                for name in raw_names
+            ):
+                raise WencaiScreeningError(
+                    "Wencai stock-name column contains missing values; ST status cannot be verified"
+                )
+            excluded_st_rows = sum(1 for name in raw_names if _is_st_name(name))
+            returned_values = [
+                code for code, name in zip(raw_codes, raw_names, strict=True)
+                if not _is_st_name(name)
+            ]
+        except WencaiScreeningError:
+            raise
         except Exception as exc:
             raise WencaiScreeningError(
-                f"Cannot read Wencai code column {resolved_column!r}"
+                f"Cannot read Wencai code/name columns {resolved_column!r}/{name_column!r}"
             ) from exc
+        if len(frame) and not returned_values:
+            raise WencaiScreeningError(
+                "All returned Wencai rows were excluded by the mandatory ST/*ST name filter"
+            )
 
     normalized: list[str] = []
     malformed_count = 0
@@ -220,11 +269,14 @@ def query_wencai_candidates(
 
     return WencaiScreeningResult(
         query=query.strip(),
-        query_sha256=hashlib.sha256(query.strip().encode("utf-8")).hexdigest(),
+        effective_query=effective_query,
+        query_sha256=hashlib.sha256(effective_query.encode("utf-8")).hexdigest(),
         fetched_at=datetime.now(timezone.utc).isoformat(),
         code_column=resolved_column,
         returned_rows=len(frame),
         unique_returned_symbols=unique_symbols,
         matched_symbols=matched,
         unmatched_symbols=unmatched,
+        name_column=name_column,
+        excluded_st_rows=excluded_st_rows,
     )

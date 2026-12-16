@@ -37,7 +37,7 @@ def load_daily_scan_input(
     wencai_query: str | None = None,
     wencai_cookie: str | None = None,
     wencai_code_column: str | None = None,
-    wencai_max_pages: int = 5,
+    wencai_max_pages: int = 1,
 ) -> DailyScanInput:
     """Load an after-close daily scan panel, optionally prefiltered by iWencai.
 
