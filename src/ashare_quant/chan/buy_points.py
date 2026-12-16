@@ -136,6 +136,7 @@ def detect_buy_points(analyzer: Any, *, instrument: str) -> dict[str, Any]:
         limitations.append("fewer_than_three_parseable_finished_strokes")
 
     # First buy point: a three-stroke down/up/down reversal structure.
+    one_buy_end_indices: set[int] = set()
     for i in range(2, len(bis)):
         a, b, c = bis[i - 2:i + 1]
         if [a["direction"], b["direction"], c["direction"]] != ["down", "up", "down"]:
@@ -146,6 +147,8 @@ def detect_buy_points(analyzer: Any, *, instrument: str) -> dict[str, Any]:
         power_comparable = a["power"] is not None and c["power"] is not None
         weaker = power_comparable and c["power"] < a["power"]
         status = "STRUCTURAL_CANDIDATE" if weaker else "INSUFFICIENT_DIVERGENCE_EVIDENCE"
+        if weaker:
+            one_buy_end_indices.add(i)
         signals.append(BuyPointEvidence(
             instrument, "1B", RULE_VERSION, status, c["edt"] if weaker else None,
             c["edt"] if weaker else None, (a["id"], b["id"], c["id"]),
@@ -156,28 +159,19 @@ def detect_buy_points(analyzer: Any, *, instrument: str) -> dict[str, Any]:
             () if weaker else ("CZSC stroke power unavailable or not weaker; divergence not confirmed",),
         ))
 
-    # Second buy point: rebound then higher-low pullback after a qualifying 1B.
-    one_buy_indices = []
-    for item in signals:
-        if item.point_type == "1B" and item.status == "STRUCTURAL_CANDIDATE":
-            one_buy_indices.append(int(item.reference_ids[-1].split("-")[-1])
-                                   if item.reference_ids[-1].startswith("bi-") else -1)
-    # Use stroke sequence directly so reference IDs do not control rule behavior.
-    for i in range(2, len(bis)):
-        a, b, c = bis[i - 2:i + 1]
-        if [a["direction"], b["direction"], c["direction"]] != ["down", "up", "down"]:
+    # Second buy point: the next completed up/down pair after a qualifying 1B.
+    for one_end in sorted(one_buy_end_indices):
+        if one_end + 2 >= len(bis):
             continue
-        prior_one = any(
-            x["direction"] == "down" and x["low"] < a["low"]
-            for x in bis[:i - 2]
-        )
-        if prior_one and c["low"] > a["low"]:
+        a, b, c = bis[one_end:one_end + 3]
+        if (a["direction"], b["direction"], c["direction"]) == ("down", "up", "down") and c["low"] > a["low"]:
             signals.append(BuyPointEvidence(
                 instrument, "2B", RULE_VERSION, "STRUCTURAL_CANDIDATE",
                 c["edt"], c["edt"], (a["id"], b["id"], c["id"]),
-                {"pattern": "down_up_higher_low_down", "pullback_low": c["low"],
-                 "reference_low": a["low"], "higher_low": True},
-                ("Requires manual validation of preceding 1B and trend context",),
+                {"pattern": "after_1B_up_higher_low_down",
+                 "first_buy_low": a["low"], "pullback_low": c["low"],
+                 "higher_low": True},
+                ("Requires manual validation of broader downtrend and 1B context",),
             ))
 
     # Third buy point: a completed breakout and a completed retest above pivot top.
