@@ -109,7 +109,7 @@ def run_diagnostic(*, data_root: str, start_date: str, as_of_date: str,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", default=r"F:\\cnequity")
+    parser.add_argument("--data-root", default=r"F:\cnequity")
     parser.add_argument("--start-date", default="2026-01-01")
     parser.add_argument("--as-of-date", default="2026-11-20")
     parser.add_argument("--per-board", type=int, default=5)
