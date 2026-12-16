@@ -52,6 +52,6 @@ python scripts/diagnose_czsc_buy_points.py
 
 Defaults: CNEquity root \`F:\\cnequity\`, start \`2026-01-01\`, as-of \`2026-11-20\`, five symbols per target board (maximum 20), and 60 warmup bars. Output: \`reports/czsc_native_buy_point_signals_20261120.json\`.
 
-The report includes per-board samples, per-symbol native signal events, signal configuration, CZSC version, CNEquity source receipts and source revisions. It does not call iWencai, write to the lake, backfill, train, backtest, or scan the full universe.
+The schema-v3 report includes every daily CZSC signal row (including native inactive/“其他” values), emitted signal events, first-appearance dates, and lifecycle episodes. An episode continues only while the same native signal value remains active on consecutive emitted trading rows; it closes on the first inactive row or a native value change. `last_active_date` is the last active session, while `end_date` is the first inactive/changed session; a final still-active episode is marked `window_end`. These are signal-state intervals, not trade holding periods. The report also retains signal configuration, CZSC version, CNEquity source receipts and source revisions. It does not call iWencai, write to the lake, backfill, train, backtest, or scan the full universe.
 
 A successful diagnostic means the native CZSC signal API executed for all sampled symbols. It does not establish profitability, authorize full-market scanning, or replace later chart review and strategy validation.
