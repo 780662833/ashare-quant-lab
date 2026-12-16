@@ -4,8 +4,6 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-import polars as pl
-
 NATIVE_SIGNAL_VERSION = "czsc_native_buy_points_v1"
 DEFAULT_WARMUP_BARS = 60
 
@@ -54,6 +52,17 @@ def _point_type(value: Any) -> str | None:
     return None
 
 
+def _records(frame: Any) -> list[dict[str, Any]]:
+    if hasattr(frame, "iter_rows"):
+        return list(frame.iter_rows(named=True))
+    if hasattr(frame, "to_dict"):
+        try:
+            return list(frame.to_dict(orient="records"))
+        except TypeError:
+            pass
+    raise TypeError("CZSC generate_czsc_signals must return a DataFrame-like object")
+
+
 def generate_native_buy_points(
     raw_bars: list[Any],
     *,
@@ -95,11 +104,10 @@ def generate_native_buy_points(
         init_n=effective_warmup,
         df=True,
     )
-    if not isinstance(frame, pl.DataFrame):
-        frame = pl.from_pandas(frame)
+    rows = _records(frame)
 
     signals: list[dict[str, Any]] = []
-    for row in frame.iter_rows(named=True):
+    for row in rows:
         signal_date = _as_date(row.get("dt", row.get("date")))
         for key, value in row.items():
             point_type = _point_type(value)
@@ -142,7 +150,7 @@ def generate_native_buy_points(
         "czsc_version": getattr(czsc, "__version__", None),
         "signal_config": [dict(item) for item in NATIVE_SIGNALS],
         "warmup_bars": effective_warmup,
-        "output_rows": frame.height,
+        "output_rows": len(rows),
         "signals": signals,
         "signal_counts": counts,
         "limitations": [
