@@ -59,7 +59,8 @@ def test_daily_bars_keeps_raw_execution_prices_and_hfq(monkeypatch):
     assert calls[0][0] == "daily_bars"
     assert calls[0][1]["adjust"] == "hfq"
     assert calls[0][1]["strict_adj"] is True
-    assert calls[0][1]["strict_universe"] is True
+    assert calls[0][1]["strict_universe"] is False
+    assert calls[0][1]["universe"] == "all_a_sh_sz"
 
 
 def test_daily_bars_rejects_inexact_adjustment(monkeypatch):
@@ -78,20 +79,49 @@ def test_daily_bars_rejects_missing_adjustment_evidence(monkeypatch):
         )
 
 
-def test_universe_uses_strict_official_research_profile(monkeypatch):
+def test_universe_uses_sh_sz_compatibility_scope_without_st_receipt(monkeypatch):
     calls = []
+    bars_frame = pl.DataFrame({
+        "symbol": ["600000.SH", "000001.SZ", "600000.SH"],
+        "trade_date": ["2024-01-02"] * 3,
+    })
+    status_frame = pl.DataFrame({
+        "symbol": ["600000.SH", "000001.SZ"],
+        "trade_date": ["2024-01-02"] * 2,
+        "is_trading": [True, True],
+        "status": ["normal", "normal"],
+        "risk_warning": [None, None],
+    })
     def fake_load(dataset, **kwargs):
         calls.append((dataset, kwargs))
-        return pl.DataFrame({
-            "symbol": ["600000.SH", "000001.SZ", "600000.SH"],
-            "trade_date": ["2024-01-02"] * 3,
-        })
+        return bars_frame if dataset == "daily_bars" else status_frame
     install_fake_cne(monkeypatch, fake_load)
     result = CNEquityAdapter(data_root="/tmp/cne").point_in_time_universe("2024-01-02")
     assert result["instrument"].to_list() == ["000001.SZ", "600000.SH"]
-    assert calls[0][1]["profile"] == "cn_a_sh_sz_research_v1"
-    assert calls[0][1]["strict_universe"] is True
+    assert calls[0][0] == "daily_bars"
+    assert calls[0][1]["universe"] == "all_a_sh_sz"
+    assert calls[0][1]["strict_universe"] is False
+    assert "profile" not in calls[0][1]
     assert calls[0][1]["start"] == calls[0][1]["end"] == "2024-01-02"
+    assert calls[1][0] == "trading_status"
+
+
+def test_universe_rejects_missing_trading_status_even_without_st_evidence(monkeypatch):
+    def fake_load(dataset, **kwargs):
+        if dataset == "daily_bars":
+            return pl.DataFrame({
+                "symbol": ["600000.SH", "000001.SZ"],
+                "trade_date": ["2024-01-02"] * 2,
+            })
+        return pl.DataFrame({
+            "symbol": ["600000.SH"],
+            "trade_date": ["2024-01-02"],
+            "is_trading": [True],
+            "status": ["normal"],
+        })
+    install_fake_cne(monkeypatch, fake_load)
+    with pytest.raises(CNEquityDataError, match="trading_status missing 1 PIT"):
+        CNEquityAdapter(data_root="/tmp/cne").point_in_time_universe("2024-01-02")
 
 
 def test_trading_calendar_returns_only_official_sessions_and_retains_receipt(monkeypatch):
@@ -138,13 +168,26 @@ def test_trading_calendar_rejects_reversed_window():
         adapter.trading_calendar("2024-02-01", "2024-01-01")
 
 
-def test_trading_status_rejects_null_risk_warning(monkeypatch):
+def test_trading_status_does_not_require_st_risk_warning(monkeypatch):
     frame = pl.DataFrame({
         "symbol": ["600000.SH"], "trade_date": ["2024-01-02"],
         "is_trading": [True], "risk_warning": [None], "status": ["normal"],
     })
     install_fake_cne(monkeypatch, lambda dataset, **kwargs: frame)
-    with pytest.raises(CNEquityDataError, match="unknown/null"):
+    result = CNEquityAdapter(data_root="/tmp/cne").trading_status(
+        ["600000.SH"], "2024-01-01", "2024-01-31"
+    )
+    assert result.height == 1
+    assert result["date"].to_list() == ["2024-01-02"]
+
+
+def test_trading_status_rejects_unknown_trading_state(monkeypatch):
+    frame = pl.DataFrame({
+        "symbol": ["600000.SH"], "trade_date": ["2024-01-02"],
+        "is_trading": [True], "status": [None],
+    })
+    install_fake_cne(monkeypatch, lambda dataset, **kwargs: frame)
+    with pytest.raises(CNEquityDataError, match="unknown trading state"):
         CNEquityAdapter(data_root="/tmp/cne").trading_status(
             ["600000.SH"], "2024-01-01", "2024-01-31"
         )
