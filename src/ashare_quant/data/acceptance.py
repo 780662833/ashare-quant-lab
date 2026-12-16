@@ -372,9 +372,6 @@ def run_acceptance(
             raise RuntimeError(f"trading_status missing columns: {sorted(missing_columns)}")
         if status.is_empty():
             raise RuntimeError("trading_status returned no evidence")
-        unknown_status = status.filter(
-            pl.col("is_trading").is_null() | pl.col("status").is_null()
-        ).height
         bar_keys = (
             universe_read.frame
             .filter(pl.col("volume").cast(pl.Float64) > 0)
@@ -383,13 +380,14 @@ def run_acceptance(
         )
         status_keys = status.select("symbol", "trade_date").unique()
         missing_keys = bar_keys.join(status_keys, on=["symbol", "trade_date"], how="anti")
-        contradictory = (
-            bar_keys.join(status, on=["symbol", "trade_date"], how="inner")
-            .filter(~pl.col("is_trading"))
-            .height
-        )
+        status_for_bars = bar_keys.join(status, on=["symbol", "trade_date"], how="inner")
+        unknown_status = status_for_bars.filter(
+            pl.col("is_trading").is_null() | pl.col("status").is_null()
+        ).height
+        contradictory = status_for_bars.filter(~pl.col("is_trading")).height
         status_ok = (
-            not missing_keys.height
+            bar_keys.height > 0
+            and not missing_keys.height
             and unknown_status == 0
             and contradictory == 0
             and status_read.receipt.get("replayable") is True
