@@ -27,6 +27,7 @@ _SIGNAL_FUNCTIONS = {
     "2B": "cxt_second_bs_V230320",
     "3B": "cxt_third_buy_V230228",
 }
+_METADATA_COLUMNS = {"dt", "date", "symbol", "instrument"}
 
 
 def _as_date(value: Any) -> str | None:
@@ -61,6 +62,91 @@ def _records(frame: Any) -> list[dict[str, Any]]:
         except TypeError:
             pass
     raise TypeError("CZSC generate_czsc_signals must return a DataFrame-like object")
+
+
+def build_signal_lifecycle(
+    daily_signal_rows: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Summarize native signal state transitions across every emitted daily row.
+
+    A lifecycle is a consecutive run of the same active native signal value.
+    The close date is the first inactive or changed session; last_active_date
+    remains the previous session. No trading rule or indicator is inferred.
+    """
+    if not daily_signal_rows:
+        return [], {}
+
+    keys = sorted(
+        {
+            key
+            for row in daily_signal_rows
+            for key in row.get("signal_values", {})
+        }
+    )
+    episodes: list[dict[str, Any]] = []
+    for key in keys:
+        current: dict[str, Any] | None = None
+        for row in daily_signal_rows:
+            signal_date = row.get("signal_date")
+            value = row.get("signal_values", {}).get(key)
+            point_type = _point_type(value)
+            active = point_type is not None
+            if active:
+                if current is None:
+                    current = {
+                        "point_type": point_type,
+                        "signal_key": key,
+                        "signal_function": _SIGNAL_FUNCTIONS[point_type],
+                        "signal_value": str(value),
+                        "first_date": signal_date,
+                        "last_active_date": signal_date,
+                        "active_session_count": 1,
+                    }
+                elif current["signal_value"] == str(value):
+                    current["last_active_date"] = signal_date
+                    current["active_session_count"] += 1
+                else:
+                    current.update(
+                        {
+                            "end_date": signal_date,
+                            "end_reason": "signal_value_changed",
+                        }
+                    )
+                    episodes.append(current)
+                    current = {
+                        "point_type": point_type,
+                        "signal_key": key,
+                        "signal_function": _SIGNAL_FUNCTIONS[point_type],
+                        "signal_value": str(value),
+                        "first_date": signal_date,
+                        "last_active_date": signal_date,
+                        "active_session_count": 1,
+                    }
+            elif current is not None:
+                current.update(
+                    {
+                        "end_date": signal_date,
+                        "end_reason": "signal_inactive",
+                    }
+                )
+                episodes.append(current)
+                current = None
+
+        if current is not None:
+            current.update({"end_date": None, "end_reason": "window_end"})
+            episodes.append(current)
+
+    episodes.sort(key=lambda item: (item["first_date"] or "", item["point_type"], item["signal_key"]))
+    first_appearances: dict[str, dict[str, Any]] = {}
+    for episode in episodes:
+        point_type = episode["point_type"]
+        if point_type not in first_appearances:
+            first_appearances[point_type] = {
+                "first_date": episode["first_date"],
+                "signal_key": episode["signal_key"],
+                "signal_value": episode["signal_value"],
+            }
+    return episodes, first_appearances
 
 
 def generate_native_buy_points(
@@ -106,9 +192,18 @@ def generate_native_buy_points(
     )
     rows = _records(frame)
 
+    daily_signal_rows: list[dict[str, Any]] = []
     signals: list[dict[str, Any]] = []
     for row in rows:
         signal_date = _as_date(row.get("dt", row.get("date")))
+        signal_values = {
+            str(key): None if value is None else str(value)
+            for key, value in row.items()
+            if key not in _METADATA_COLUMNS
+        }
+        daily_signal_rows.append(
+            {"instrument": instrument, "signal_date": signal_date, "signal_values": signal_values}
+        )
         for key, value in row.items():
             point_type = _point_type(value)
             if point_type is None:
@@ -132,6 +227,7 @@ def generate_native_buy_points(
                 }
             )
 
+    daily_signal_rows.sort(key=lambda item: item["signal_date"] or "")
     signals.sort(
         key=lambda item: (
             item["signal_date"] or "",
@@ -142,6 +238,7 @@ def generate_native_buy_points(
     counts = {"1B": 0, "2B": 0, "3B": 0}
     for item in signals:
         counts[item["point_type"]] += 1
+    lifecycle, first_appearances = build_signal_lifecycle(daily_signal_rows)
 
     return {
         "instrument": instrument,
@@ -152,10 +249,14 @@ def generate_native_buy_points(
         "warmup_bars": effective_warmup,
         "output_rows": len(rows),
         "signals": signals,
+        "daily_signal_rows": daily_signal_rows,
+        "signal_lifecycle": lifecycle,
+        "first_appearances": first_appearances,
         "signal_counts": counts,
         "limitations": [
             "Signal definitions are exactly those of the installed CZSC package.",
             "The 2B signal uses CZSC cxt_second_bs_V230320 with SMA(21) defaults explicitly set.",
             "Signals are daily-frequency outputs; no intraday confirmation is added.",
+            "Lifecycle intervals describe native daily signal-value persistence, not trade holding periods.",
         ],
     }

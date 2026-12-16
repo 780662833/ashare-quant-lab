@@ -59,7 +59,7 @@ def run_diagnostic(
         raise RuntimeError("future bars returned")
 
     report: dict[str, Any] = {
-        "schema_version": 2,
+        "schema_version": 3,
         "diagnostic": "czsc_native_buy_point_signals_sample",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "data_root": data_root,
