@@ -1,34 +1,57 @@
-# CZSC daily buy-point evidence rules
+# CZSC-native daily buy-point signals
 
-**Rule version:** `czsc_daily_buy_points_v0.1.0`  
+**Integration version:** \`czsc_native_buy_points_v1\`  
 **Scope:** bounded daily sample validation only; not a production scanner.
 
-## Output contract
+## Design rule
 
-Each candidate carries instrument, point type, rule version, status, signal/confirmation date, references to completed CZSC strokes or pivot zones, and numeric evidence. `STRUCTURAL_CANDIDATE` is deliberately not named `BUY` and is not an execution instruction. Missing required structure or momentum evidence is reported explicitly.
+This project does not reimplement Chan buy-point indicators. It calls the registered signal functions provided by the installed CZSC package through \`czsc.generate_czsc_signals\`. CZSC owns the signal algorithms, structural interpretation, and versioned behavior. This repository only supplies exact HFQ daily bars, selects the native signal configuration, records the returned signal key/value and date, and retains CNEquity receipts.
 
-## Initial structural heuristics
+## Native CZSC signal functions
 
-- **1B:** three completed strokes in down/up/down order; the third downstroke makes a lower low than the first downstroke; CZSC exposes comparable price-power values and the third downstroke's value is weaker. Without comparable power, report `INSUFFICIENT_DIVERGENCE_EVIDENCE`, not a confirmed signal.
-- **2B:** immediately after a qualifying 1B downstroke, a completed upstroke is followed by a completed downstroke whose low is above the 1B low.
-- **3B:** after a CZSC pivot zone, a completed upstroke exceeds the pivot's upper boundary; the next completed downstroke holds above that boundary.
+| Buy point | CZSC function | Configuration |
+|---|---|---|
+| 1B | \`cxt_first_buy_V221126\` | Daily, \`di=1\` |
+| 2B | \`cxt_second_bs_V230320\` | Daily, \`di=1\`, \`SMA(21)\` |
+| 3B | \`cxt_third_buy_V230228\` | Daily, \`di=1\` |
 
-These are explicit, testable first-pass structural definitions, not a complete formalization of every Chan-theory interpretation. In particular, the 1B price-power proxy is not MACD divergence; broader trend context and lower-timeframe confirmation are not yet implemented. The report preserves these limitations so candidate counts cannot be mistaken for validated trading signals.
+The upstream CZSC signal documentation describes:
+- 1B as trying a series of recent stroke lengths and applying CZSC's shared \`check_first_buy\` structural check.
+- 2B as an MA-assisted second buy/sell signal; the integration explicitly selects SMA with a 21-period window.
+- 3B as CZSC's own stroke-based third-buy auxiliary signal.
 
-## Confirmation and look-ahead controls
+Upstream references:
+- [CZSC repository](https://github.com/waditu/czsc)
+- [1B signal source and contract](https://github.com/waditu/czsc/blob/master/.claude/skills/signal-functions/references/signals/cxt_first_buy_V221126.md)
+- [2B signal source and contract](https://github.com/waditu/czsc/blob/master/.claude/skills/signal-functions/references/signals/cxt_second_bs_V230320.md)
+- [3B signal source and contract](https://github.com/waditu/czsc/blob/master/.claude/skills/signal-functions/references/signals/cxt_third_buy_V230228.md)
+- [CZSC batch signal API example](https://github.com/waditu/czsc/blob/master/docs/examples/05_signals.py)
 
-Only `finished_bis` and `zs_list` exposed by the analyzer are evaluated. The final unfinished stroke is not promoted to a confirmed structure. Signal and confirmation dates are taken from the completed confirming stroke. The diagnostic refuses future-dated bars and requires an exact HFQ series and an as-of-date bar for each sampled instrument.
+The 2B function is explicitly an MA-assisted signal. The 3B function is the upstream "笔三买辅助" signal. We do not rename these functions or claim they are interchangeable with every interpretation of classical Chan theory.
+
+## Time integrity
+
+The diagnostic calls CZSC's batch signal generator, which updates its signal engine sequentially over the supplied bars and returns a row-wise signal series. The configured warmup bars are processed before output begins. Historical signals are therefore taken from the signal value emitted at that row, not inferred from a final-window analyzer's completed strokes or pivot zones.
+
+Default warmup is 60 daily bars. With fewer bars available, the effective warmup is bounded to leave at least one output row. Each returned event retains:
+- instrument and signal date;
+- exact CZSC signal function;
+- native signal key and native signal value;
+- CZSC package version;
+- the signal configuration used.
+
+No custom divergence proxy, stroke sequence, pivot breakout, pullback, or confirmation formula is applied in this repository.
 
 ## Bounded diagnostic
 
-Run after syncing the feature branch into the local checkout (or after merging its PR):
+Run after syncing this branch or merging its PR:
 
-```bash
+\`\`\`bash
 python scripts/diagnose_czsc_buy_points.py
-```
+\`\`\`
 
-Defaults: CNEquity root `F:\\cnequity`, start `2026-01-01`, as-of `2026-11-20`, five symbols per target board (maximum 20). Output: `reports/czsc_buy_point_evidence_20261120.json`.
+Defaults: CNEquity root \`F:\\cnequity\`, start \`2026-01-01\`, as-of \`2026-11-20\`, five symbols per target board (maximum 20), and 60 warmup bars. Output: \`reports/czsc_native_buy_point_signals_20261120.json\`.
 
-The report includes per-board samples, per-symbol analysis status, strokes, pivot zones, signal evidence, CZSC version, CNEquity source receipts and source revisions. It does not call iWencai, write to the lake, backfill, train, backtest, or scan the full universe.
+The report includes per-board samples, per-symbol native signal events, signal configuration, CZSC version, CNEquity source receipts and source revisions. It does not call iWencai, write to the lake, backfill, train, backtest, or scan the full universe.
 
-A successful diagnostic means the rules executed on all 20 samples. It does **not** prove rule correctness or authorize full-market scanning. Review candidate examples against CZSC charts and a human Chan-theory interpretation before changing rule definitions or expanding scope.
+A successful diagnostic means the native CZSC signal API executed for all sampled symbols. It does not establish profitability, authorize full-market scanning, or replace later chart review and strategy validation.

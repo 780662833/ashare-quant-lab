@@ -1,76 +1,103 @@
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
-from ashare_quant.chan.buy_points import detect_buy_points
+import polars as pl
+
+from ashare_quant.chan.buy_points import (
+    NATIVE_SIGNALS,
+    generate_native_buy_points,
+)
 
 
-def bi(direction, low, high, start, end, power, ident):
-    return SimpleNamespace(direction=direction, low=low, high=high, sdt=start,
-                           edt=end, power=power, id=ident)
+def test_calls_only_czsc_native_signal_functions(monkeypatch):
+    captured = {}
+
+    def fake_generate(raw_bars, **kwargs):
+        captured["raw_bars"] = raw_bars
+        captured.update(kwargs)
+        return pl.DataFrame(
+            {
+                "dt": ["2026-04-01", "2026-04-02", "2026-04-03"],
+                "symbol": ["600000.SH"] * 3,
+                "日线_D1B_BUY1V221126": ["其他_任意_任意_0", "一买_5笔_任意_0", "其他_任意_任意_0"],
+                "日线_D1#SMA#21_BS2辅助V230320": ["其他_任意_任意_0", "其他_任意_任意_0", "二买_任意_任意_0"],
+                "日线_D1_三买辅助V230228": ["其他_任意_任意_0", "其他_任意_任意_0", "三买_6笔_任意_0"],
+            }
+        )
+
+    monkeypatch.setitem(
+        sys.modules,
+        "czsc",
+        SimpleNamespace(__version__="1.0.2", generate_czsc_signals=fake_generate),
+    )
+    bars = [object() for _ in range(100)]
+
+    result = generate_native_buy_points(
+        bars,
+        instrument="600000.SH",
+        start_date="2026-01-01",
+        warmup_bars=60,
+    )
+
+    assert captured["raw_bars"] is bars
+    assert captured["signals_config"] == [dict(item) for item in NATIVE_SIGNALS]
+    assert captured["sdt"] == "20260101"
+    assert captured["init_n"] == 60
+    assert captured["df"] is True
+    assert result["engine"] == "czsc.generate_czsc_signals"
+    assert result["czsc_version"] == "1.0.2"
+    assert result["signal_counts"] == {"1B": 1, "2B": 1, "3B": 1}
+    assert [x["point_type"] for x in result["signals"]] == ["1B", "2B", "3B"]
+    assert all(x["status"] == "CZSC_NATIVE_SIGNAL" for x in result["signals"])
+    assert result["signals"][0]["signal_date"] == "2026-04-02"
+    assert result["signals"][1]["signal_function"] == "cxt_second_bs_V230320"
 
 
-def test_first_buy_requires_lower_low_and_weaker_price_power():
-    analyzer = SimpleNamespace(finished_bis=[
-        bi("向下", 90, 110, "2026-01-01", "2026-01-03", 20, "a"),
-        bi("向上", 90, 105, "2026-01-03", "2026-01-05", 15, "b"),
-        bi("向下", 85, 105, "2026-01-05", "2026-01-08", 12, "c"),
-    ], zs_list=[])
-    result = detect_buy_points(analyzer, instrument="600000.SH")
-    one = [x for x in result["signals"] if x["point_type"] == "1B"]
-    assert len(one) == 1
-    assert one[0]["status"] == "STRUCTURAL_CANDIDATE"
-    assert one[0]["confirmation_date"] == "2026-01-08"
-    assert one[0]["evidence"]["weaker_price_power"] is True
+def test_warmup_is_bounded_by_available_history(monkeypatch):
+    captured = {}
+
+    def fake_generate(_raw_bars, **kwargs):
+        captured.update(kwargs)
+        return pl.DataFrame({"dt": ["2026-02-02"], "symbol": ["000001.SZ"]})
+
+    monkeypatch.setitem(
+        sys.modules,
+        "czsc",
+        SimpleNamespace(__version__="1.0.2", generate_czsc_signals=fake_generate),
+    )
+    generate_native_buy_points(
+        [object(), object(), object()],
+        instrument="000001.SZ",
+        start_date="2026-01-01",
+        warmup_bars=60,
+    )
+    assert captured["init_n"] == 2
 
 
-def test_first_buy_does_not_claim_confirmation_without_power_evidence():
-    analyzer = SimpleNamespace(finished_bis=[
-        bi("down", 90, 110, "2026-01-01", "2026-01-03", None, "a"),
-        bi("up", 90, 105, "2026-01-03", "2026-01-05", None, "b"),
-        bi("down", 85, 105, "2026-01-05", "2026-01-08", None, "c"),
-    ], zs_list=[])
-    result = detect_buy_points(analyzer, instrument="600000.SH")
-    one = [x for x in result["signals"] if x["point_type"] == "1B"]
-    assert one[0]["status"] == "INSUFFICIENT_DIVERGENCE_EVIDENCE"
-    assert one[0]["signal_date"] is None
+def test_rejects_empty_input():
+    try:
+        generate_native_buy_points(
+            [],
+            instrument="600000.SH",
+            start_date="2026-01-01",
+        )
+    except ValueError as exc:
+        assert "No CZSC RawBar" in str(exc)
+    else:
+        raise AssertionError("empty input must fail closed")
 
 
-def test_third_buy_requires_breakout_and_completed_retest_above_pivot():
-    zone = SimpleNamespace(zd=100.0, zg=105.0, sdt="2026-01-01",
-                           edt="2026-01-10", id="z1")
-    analyzer = SimpleNamespace(finished_bis=[
-        bi("up", 103, 108, "2026-01-11", "2026-01-15", 4, "b1"),
-        bi("down", 106, 108, "2026-01-15", "2026-01-18", 2, "b2"),
-    ], zs_list=[zone])
-    result = detect_buy_points(analyzer, instrument="600000.SH")
-    three = [x for x in result["signals"] if x["point_type"] == "3B"]
-    assert len(three) == 1
-    assert three[0]["status"] == "STRUCTURAL_CANDIDATE"
-    assert three[0]["evidence"]["retest_low"] > three[0]["evidence"]["pivot_zg"]
-
-
-def test_third_buy_rejected_when_retest_falls_into_pivot():
-    zone = SimpleNamespace(zd=100.0, zg=105.0, sdt="2026-01-01",
-                           edt="2026-01-10", id="z1")
-    analyzer = SimpleNamespace(finished_bis=[
-        bi("up", 103, 108, "2026-01-11", "2026-01-15", 4, "b1"),
-        bi("down", 103, 108, "2026-01-15", "2026-01-18", 2, "b2"),
-    ], zs_list=[zone])
-    result = detect_buy_points(analyzer, instrument="600000.SH")
-    assert not [x for x in result["signals"] if x["point_type"] == "3B"]
-
-
-def test_second_buy_is_next_higher_low_pullback_after_first_buy():
-    analyzer = SimpleNamespace(finished_bis=[
-        bi("down", 90, 110, "2026-01-01", "2026-01-03", 20, "a"),
-        bi("up", 90, 105, "2026-01-03", "2026-01-05", 15, "b"),
-        bi("down", 85, 105, "2026-01-05", "2026-01-08", 12, "c"),
-        bi("up", 85, 100, "2026-01-08", "2026-01-10", 10, "d"),
-        bi("down", 88, 100, "2026-01-10", "2026-01-13", 8, "e"),
-    ], zs_list=[])
-    result = detect_buy_points(analyzer, instrument="600000.SH")
-    two = [x for x in result["signals"] if x["point_type"] == "2B"]
-    assert len(two) == 1
-    assert two[0]["reference_ids"] == ["c", "d", "e"]
-    assert two[0]["confirmation_date"] == "2026-01-13"
+def test_rejects_missing_native_batch_api(monkeypatch):
+    monkeypatch.setitem(sys.modules, "czsc", SimpleNamespace(__version__="1.0.2"))
+    try:
+        generate_native_buy_points(
+            [object(), object()],
+            instrument="600000.SH",
+            start_date="2026-01-01",
+        )
+    except RuntimeError as exc:
+        assert "does not expose generate_czsc_signals" in str(exc)
+    else:
+        raise AssertionError("missing native API must fail closed")
