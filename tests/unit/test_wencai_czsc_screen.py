@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import polars as pl
+import pytest
 
 from scripts.run_wencai_czsc_screen import run_screen
 
@@ -50,7 +51,8 @@ class FakeAdapter:
         return pl.DataFrame(rows)
 
 
-def test_wencai_candidates_are_the_only_symbols_passed_to_czsc():
+def test_wencai_candidates_are_the_only_symbols_passed_to_czsc(monkeypatch):
+    monkeypatch.setenv("WENCAI_COOKIE", "test-cookie")
     seen = []
 
     def getter(**kwargs):
