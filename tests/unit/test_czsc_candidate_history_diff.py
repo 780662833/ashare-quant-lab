@@ -44,6 +44,7 @@ def _report(data_date: str, candidates: list[dict]) -> dict:
             "requested_symbols": 20,
             "passed_symbols": 20,
             "full_market_scan": False,
+            "symbols": [f"{600000 + index:06d}.SH" for index in range(20)],
         },
         "source": {
             "czsc_version": "1.0.2",
@@ -81,7 +82,7 @@ def test_history_diff_classifies_new_continuing_changed_and_disappeared():
     assert events[("600002.SH", "2B")] == "消失"
     assert events[("600003.SH", "3B")] == "信号变化"
     assert events[("600004.SH", "1B")] == "新出现"
-    assert result["sample_scope"]["same_symbol_membership_verified"] is False
+    assert result["sample_scope"]["same_symbol_membership_verified"] is True
 
 
 def test_history_diff_rejects_non_increasing_dates():
@@ -104,6 +105,21 @@ def test_history_diff_rejects_full_market_or_incomplete_sample():
     current["sample_scope"]["full_market_scan"] = True
     with pytest.raises(ValueError, match="20-symbol sample"):
         compare_daily_candidates(previous, current)
+
+
+def test_history_diff_rejects_different_sample_membership():
+    previous = _report("2026-11-19", [])
+    current = _report("2026-11-20", [])
+    current["sample_scope"]["symbols"][-1] = "688001.SH"
+    with pytest.raises(ValueError, match="membership differs"):
+        compare_daily_candidates(previous, current)
+
+
+def test_history_diff_rejects_missing_sample_membership():
+    report = _report("2026-11-19", [])
+    report["sample_scope"]["symbols"] = report["sample_scope"]["symbols"][:-1]
+    with pytest.raises(ValueError, match="20 unique sample symbols"):
+        compare_daily_candidates(report, report)
 
 
 def test_history_diff_rejects_duplicate_candidate_identity():
