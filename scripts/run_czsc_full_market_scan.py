@@ -255,7 +255,7 @@ def run_full_market_scan(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", default=r"F:\\cnequity")
+    parser.add_argument("--data-root", default=r"F:\cnequity")
     parser.add_argument("--start-date", required=True)
     parser.add_argument("--as-of-date", required=True)
     parser.add_argument("--batch-size", type=int, default=200)
