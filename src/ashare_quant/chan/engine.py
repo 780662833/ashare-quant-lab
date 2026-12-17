@@ -27,7 +27,9 @@ def build_czsc_daily_analyzer(
 
     CZSC is imported lazily, keeping the existing base installation independent
     of its Rust extension. The analyzer receives adjusted OHLC only; raw prices
-    are not mixed into the structural series.
+    are not mixed into the structural series. Missing turnover amount is
+    represented as 0.0 only in the CZSC adapter because it is not used by the
+    configured native buy-point signals; source data remains unchanged.
     """
     required = {
         "instrument", "date", "adj_open", "adj_high", "adj_low", "adj_close",
@@ -44,6 +46,17 @@ def build_czsc_daily_analyzer(
         raise ChanStructureError("CZSC input contains duplicate dates")
     if bars["adj_is_exact"].null_count() or not bars["adj_is_exact"].all():
         raise ChanStructureError("CZSC input requires exact HFQ-adjusted bars")
+
+    required_numeric = ["adj_open", "adj_high", "adj_low", "adj_close", "volume"]
+    invalid = {
+        column: bars[column].null_count()
+        for column in required_numeric
+        if bars[column].null_count()
+    }
+    if invalid:
+        raise ChanStructureError(
+            f"CZSC input has null required OHLC/volume values: {invalid}"
+        )
 
     try:
         czsc = import_module("czsc")
@@ -72,7 +85,7 @@ def build_czsc_daily_analyzer(
                 high=float(row["adj_high"]),
                 low=float(row["adj_low"]),
                 vol=float(row["volume"]),
-                amount=float(row["amount"]),
+                amount=0.0 if row["amount"] is None else float(row["amount"]),
                 id=index,
             )
         )
