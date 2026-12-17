@@ -73,6 +73,45 @@ def _atomic_write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         raise
 
 
+def _select_symbols(symbols: list[str], limit: int | None) -> list[str]:
+    """Return a deterministic board-balanced subset when a smoke-test limit is set."""
+    if limit is None:
+        return symbols
+    if limit < 1:
+        raise ValueError("symbol_limit must be >= 1")
+    by_board = {board: [symbol for symbol in symbols if _board_for(symbol) == board] for board in BOARD_PREFIXES}
+    selected: list[str] = []
+    while len(selected) < limit:
+        progressed = False
+        for board in BOARD_PREFIXES:
+            if by_board[board]:
+                selected.append(by_board[board].pop(0))
+                progressed = True
+                if len(selected) == limit:
+                    break
+        if not progressed:
+            break
+    return selected
+
+
+def _read_batch_with_isolation(adapter, symbols, start_date, as_of_date, minimum_isolation_batch=10):
+    """Read sequentially; split failed batches to isolate bad symbols without hiding errors."""
+    try:
+        bars = adapter.daily_bars(symbols, start_date, as_of_date)
+        if bars.select(pl.struct(["instrument", "date"]).is_duplicated().any()).item():
+            raise RuntimeError("duplicate instrument/date rows in CNEquity batch")
+        if bars.filter(pl.col("date").cast(pl.String) > as_of_date).height:
+            raise RuntimeError("future daily bars returned by CNEquity batch")
+        return bars, {}
+    except Exception as exc:
+        if len(symbols) <= minimum_isolation_batch:
+            return pl.DataFrame(), {symbol: exc for symbol in symbols}
+        midpoint = len(symbols) // 2
+        left_bars, left_errors = _read_batch_with_isolation(adapter, symbols[:midpoint], start_date, as_of_date, minimum_isolation_batch)
+        right_bars, right_errors = _read_batch_with_isolation(adapter, symbols[midpoint:], start_date, as_of_date, minimum_isolation_batch)
+        frames = [frame for frame in (left_bars, right_bars) if not frame.is_empty()]
+        combined = pl.concat(frames, how="vertical_relaxed") if frames else pl.DataFrame()
+        return combined, {**left_errors, **right_errors}
 def run_full_market_scan(
     *,
     data_root: str,
@@ -80,6 +119,7 @@ def run_full_market_scan(
     as_of_date: str,
     batch_size: int = 200,
     warmup_bars: int = DEFAULT_WARMUP_BARS,
+    symbol_limit: int | None = None,
     adapter: CNEquityAdapter | None = None,
 ) -> dict[str, Any]:
     if start_date > as_of_date:
@@ -94,6 +134,8 @@ def run_full_market_scan(
 
     universe = filter_target_board_universe(adapter.point_in_time_universe(as_of_date))
     symbols = sorted(universe["instrument"].to_list())
+    total_universe_symbols = len(symbols)
+    symbols = _select_symbols(symbols, symbol_limit)
     if not symbols:
         raise RuntimeError("CNEquity returned an empty target-board PIT universe")
 
@@ -105,7 +147,9 @@ def run_full_market_scan(
         "data_window": {"start_date": start_date, "as_of_date": as_of_date},
         "scope": {
             "universe": "CNEquity PIT SH/SZ mainboard+ChiNext+STAR",
-            "universe_symbols": len(symbols),
+            "universe_symbols": total_universe_symbols,
+            "selected_symbols": len(symbols),
+            "symbol_limit": symbol_limit,
             "universe_symbols_by_board": {
                 board: sum(_board_for(symbol) == board for symbol in symbols)
                 for board in BOARD_PREFIXES
@@ -130,25 +174,18 @@ def run_full_market_scan(
 
     for offset in range(0, len(symbols), batch_size):
         batch = symbols[offset: offset + batch_size]
-        try:
-            bars = adapter.daily_bars(batch, start_date, as_of_date)
-            if bars.select(pl.struct(["instrument", "date"]).is_duplicated().any()).item():
-                raise RuntimeError("duplicate instrument/date rows in CNEquity batch")
-            if bars.filter(pl.col("date").cast(pl.String) > as_of_date).height:
-                raise RuntimeError("future daily bars returned by CNEquity")
-        except Exception as exc:
-            for symbol in batch:
+        bars, batch_errors = _read_batch_with_isolation(adapter, batch, start_date, as_of_date)
+        returned = set(bars["instrument"].unique().to_list()) if not bars.is_empty() else set()
+        for symbol in batch:
+            if symbol in batch_errors:
+                exc = batch_errors[symbol]
                 report["symbol_results"].append({
                     "instrument": symbol, "board": _board_for(symbol),
                     "status": "DATA_FAIL", "error_type": type(exc).__name__,
-                    "error": str(exc)[:500], "bar_count": 0,
-                    "last_bar_date": None,
+                    "error": str(exc)[:500], "bar_count": 0, "last_bar_date": None,
                 })
-            continue
-
-        returned = set(bars["instrument"].unique().to_list())
-        for symbol in batch:
-            one = bars.filter(pl.col("instrument") == symbol).sort("date")
+                continue
+            one = bars.filter(pl.col("instrument") == symbol).sort("date") if symbol in returned else pl.DataFrame()
             item: dict[str, Any] = {
                 "instrument": symbol, "board": _board_for(symbol),
                 "bar_count": one.height,
@@ -260,6 +297,7 @@ def main() -> int:
     parser.add_argument("--as-of-date", required=True)
     parser.add_argument("--batch-size", type=int, default=200)
     parser.add_argument("--warmup-bars", type=int, default=DEFAULT_WARMUP_BARS)
+    parser.add_argument("--limit", type=int, default=None, help="Scan a deterministic board-balanced subset; smoke tests only.")
     parser.add_argument("--output-json", required=True)
     parser.add_argument("--output-csv", required=True)
     args = parser.parse_args()
@@ -280,7 +318,7 @@ def main() -> int:
         report = run_full_market_scan(
             data_root=args.data_root, start_date=args.start_date,
             as_of_date=args.as_of_date, batch_size=args.batch_size,
-            warmup_bars=args.warmup_bars,
+            warmup_bars=args.warmup_bars, symbol_limit=args.limit,
         )
         _atomic_write_text(json_path, json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\n")
         _atomic_write_csv(csv_path, report["signal_events"])
