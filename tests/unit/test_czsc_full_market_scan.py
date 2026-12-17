@@ -98,3 +98,32 @@ def test_full_market_scan_keeps_symbol_failures_visible(monkeypatch):
     assert by_symbol["600000.SH"]["status"] == "SCAN_FAIL"
     assert result["summary"]["status"] == "PARTIAL"
     assert result["summary"]["not_completed_symbols"] == 1
+
+
+def test_symbol_limit_is_board_balanced_and_deterministic():
+    symbols = ["000001.SZ", "000002.SZ", "300001.SZ", "300002.SZ", "600000.SH", "600001.SH", "688001.SH"]
+    selected = scanner._select_symbols(symbols, 4)
+    assert selected == ["000001.SZ", "600000.SH", "300001.SZ", "688001.SH"]
+
+
+def test_batch_read_isolation_keeps_good_symbols_when_one_symbol_fails():
+    class PartiallyFailingAdapter(FakeAdapter):
+        def daily_bars(self, symbols, start, end):
+            self.calls.append(list(symbols))
+            if len(symbols) > 1 or symbols[0] == "600000.SH":
+                raise ValueError("HFQ unavailable for one symbol")
+            return pl.DataFrame([{
+                "instrument": symbols[0], "date": "2026-12-17",
+                "adj_open": 10.0, "adj_high": 11.0, "adj_low": 9.0,
+                "adj_close": 10.5, "volume": 1000.0, "amount": None,
+                "adj_is_exact": True,
+            }])
+
+    adapter = PartiallyFailingAdapter()
+    bars, errors = scanner._read_batch_with_isolation(
+        adapter, ["300001.SZ", "600000.SH"], "2026-12-01", "2026-12-17",
+        minimum_isolation_batch=1,
+    )
+    assert bars["instrument"].to_list() == ["300001.SZ"]
+    assert set(errors) == {"600000.SH"}
+    assert adapter.calls == [["300001.SZ", "600000.SH"], ["300001.SZ"], ["600000.SH"]]
