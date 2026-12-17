@@ -94,8 +94,14 @@ def _select_symbols(symbols: list[str], limit: int | None) -> list[str]:
     return selected
 
 
-def _read_batch_with_isolation(adapter, symbols, start_date, as_of_date, minimum_isolation_batch=10):
-    """Read sequentially; split failed batches to isolate bad symbols without hiding errors."""
+def _read_batch_with_isolation(adapter, symbols, start_date, as_of_date, minimum_isolation_batch=1, attempt_budget=25, _attempts=None):
+    """Split failed batches to isolate bad symbols, with a bounded retry budget."""
+    if _attempts is None:
+        _attempts = [0]
+    _attempts[0] += 1
+    if _attempts[0] > attempt_budget:
+        error = RuntimeError(f"batch isolation attempt budget exhausted ({attempt_budget})")
+        return pl.DataFrame(), {symbol: error for symbol in symbols}
     try:
         bars = adapter.daily_bars(symbols, start_date, as_of_date)
         if bars.select(pl.struct(["instrument", "date"]).is_duplicated().any()).item():
@@ -107,8 +113,8 @@ def _read_batch_with_isolation(adapter, symbols, start_date, as_of_date, minimum
         if len(symbols) <= minimum_isolation_batch:
             return pl.DataFrame(), {symbol: exc for symbol in symbols}
         midpoint = len(symbols) // 2
-        left_bars, left_errors = _read_batch_with_isolation(adapter, symbols[:midpoint], start_date, as_of_date, minimum_isolation_batch)
-        right_bars, right_errors = _read_batch_with_isolation(adapter, symbols[midpoint:], start_date, as_of_date, minimum_isolation_batch)
+        left_bars, left_errors = _read_batch_with_isolation(adapter, symbols[:midpoint], start_date, as_of_date, minimum_isolation_batch, attempt_budget, _attempts)
+        right_bars, right_errors = _read_batch_with_isolation(adapter, symbols[midpoint:], start_date, as_of_date, minimum_isolation_batch, attempt_budget, _attempts)
         frames = [frame for frame in (left_bars, right_bars) if not frame.is_empty()]
         combined = pl.concat(frames, how="vertical_relaxed") if frames else pl.DataFrame()
         return combined, {**left_errors, **right_errors}
