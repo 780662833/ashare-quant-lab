@@ -106,8 +106,9 @@ def run_screen(
         if isinstance(item, dict) and item.get("dataset")
     })
     receipts_replayable = bool(receipts) and all(
-        item.get("receipt", {}).get("replayable") is True
-        for item in receipts if isinstance(item, dict)
+        isinstance(item, dict)
+        and item.get("receipt", {}).get("replayable") is True
+        for item in receipts
     )
     report: dict[str, Any] = {
         "schema_version": 1,
@@ -177,8 +178,11 @@ def run_screen(
             )
             item.update({
                 "status": "PASS",
-                "analysis": analysis,
                 "signal_counts": analysis.get("signal_counts", {}),
+                "signal_lifecycle": analysis.get("signal_lifecycle", []),
+                "signal_rule_version": analysis.get("signal_rule_version"),
+                "czsc_version": analysis.get("czsc_version"),
+                "output_rows": analysis.get("output_rows"),
             })
             for lifecycle in analysis.get("signal_lifecycle", []):
                 if (
