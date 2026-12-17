@@ -90,7 +90,7 @@ def test_wencai_candidates_are_the_only_symbols_passed_to_czsc():
         signal_generator=signal_generator,
     )
 
-    assert seen == ["300750.SZ", "600000.SH", "688001.SH"]
+    assert seen == ["600000.SH", "300750.SZ", "688001.SH"]
     assert report["summary"]["status"] == "PASS"
     assert report["summary"]["requested_symbols"] == 3
     assert report["summary"]["candidate_rows"] == 3
