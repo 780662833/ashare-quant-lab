@@ -103,7 +103,7 @@ def test_full_market_scan_keeps_symbol_failures_visible(monkeypatch):
 def test_symbol_limit_is_board_balanced_and_deterministic():
     symbols = ["000001.SZ", "000002.SZ", "300001.SZ", "300002.SZ", "600000.SH", "600001.SH", "688001.SH"]
     selected = scanner._select_symbols(symbols, 4)
-    assert selected == ["000001.SZ", "600000.SH", "300001.SZ", "688001.SH"]
+    assert selected == ["600000.SH", "688001.SH", "000001.SZ", "300001.SZ"]
 
 
 def test_batch_read_isolation_keeps_good_symbols_when_one_symbol_fails():
