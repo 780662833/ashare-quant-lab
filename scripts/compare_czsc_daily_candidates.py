@@ -41,6 +41,14 @@ def _validate_daily_report(report: dict[str, Any], label: str) -> None:
         or scope.get("full_market_scan") is not False
     ):
         raise ValueError(f"{label} report must be a PASS-scoped 20-symbol sample, not full market")
+    symbols = scope.get("symbols")
+    if (
+        not isinstance(symbols, list)
+        or len(symbols) != EXPECTED_SYMBOLS
+        or any(not isinstance(symbol, str) or not symbol for symbol in symbols)
+        or len(set(symbols)) != EXPECTED_SYMBOLS
+    ):
+        raise ValueError(f"{label} report must include 20 unique sample symbols")
     summary = report.get("summary") or {}
     if summary.get("status") != "PASS":
         raise ValueError(f"{label} report summary.status must be PASS")
@@ -87,6 +95,15 @@ def compare_daily_candidates(
     current_version = current["source"]["czsc_version"]
     if previous_version != current_version:
         raise ValueError("CZSC versions differ; compare reports from the same CZSC version")
+    previous_symbols = set(previous["sample_scope"]["symbols"])
+    current_symbols = set(current["sample_scope"]["symbols"])
+    if previous_symbols != current_symbols:
+        missing = sorted(previous_symbols - current_symbols)
+        added = sorted(current_symbols - previous_symbols)
+        raise ValueError(
+            "sample symbol membership differs between reports; "
+            f"missing={missing}, added={added}"
+        )
 
     before = {_identity(row): row for row in previous.get("candidates") or []}
     after = {_identity(row): row for row in current.get("candidates") or []}
@@ -131,7 +148,8 @@ def compare_daily_candidates(
         "sample_scope": {
             "requested_symbols": EXPECTED_SYMBOLS,
             "full_market_scan": False,
-            "same_symbol_membership_verified": False,
+            "same_symbol_membership_verified": True,
+            "symbols": sorted(current_symbols),
         },
         "comparison_semantics": (
             "新出现: candidate identity exists only in current report; 持续: identity exists "
