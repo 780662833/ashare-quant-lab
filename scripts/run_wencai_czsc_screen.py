@@ -96,7 +96,9 @@ def run_screen(
         raise RuntimeError("CNEquity returned future daily bars")
     unexpected = sorted(set(bars["instrument"].to_list()) - set(symbols))
     if unexpected:
-        raise RuntimeError(f"CNEquity returned symbols outside the Wencai candidate list: {unexpected[:5]}")
+        raise RuntimeError(
+            f"CNEquity returned symbols outside the Wencai candidate list: {unexpected[:5]}"
+        )
 
     receipts = adapter.source_receipts
     source_datasets = sorted({
@@ -253,7 +255,7 @@ def write_outputs(report: dict[str, Any], json_path: str, csv_path: str) -> None
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", default=r"F:\\cnequity")
+    parser.add_argument("--data-root", default=r"F:\cnequity")
     parser.add_argument(\n        "--query", required=True,\n        help="Existing iWencai natural-language screening condition",\n    )
     parser.add_argument(\n        "--start-date", required=True,\n        help="First date included in CZSC signal output",\n    )
     parser.add_argument(\n        "--as-of-date", required=True,\n        help="Latest CNEquity trading date to scan",\n    )
