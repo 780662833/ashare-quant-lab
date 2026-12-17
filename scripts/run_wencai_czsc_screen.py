@@ -256,9 +256,18 @@ def write_outputs(report: dict[str, Any], json_path: str, csv_path: str) -> None
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", default=r"F:\cnequity")
-    parser.add_argument(\n        "--query", required=True,\n        help="Existing iWencai natural-language screening condition",\n    )
-    parser.add_argument(\n        "--start-date", required=True,\n        help="First date included in CZSC signal output",\n    )
-    parser.add_argument(\n        "--as-of-date", required=True,\n        help="Latest CNEquity trading date to scan",\n    )
+    parser.add_argument(
+        "--query", required=True,
+        help="Existing iWencai natural-language screening condition",
+    )
+    parser.add_argument(
+        "--start-date", required=True,
+        help="First date included in CZSC signal output",
+    )
+    parser.add_argument(
+        "--as-of-date", required=True,
+        help="Latest CNEquity trading date to scan",
+    )
     parser.add_argument("--warmup-bars", type=int, default=DEFAULT_WARMUP_BARS)
     parser.add_argument("--output-json", default="reports/wencai_czsc_scan.json")
     parser.add_argument("--output-csv", default="reports/wencai_czsc_candidates.csv")
