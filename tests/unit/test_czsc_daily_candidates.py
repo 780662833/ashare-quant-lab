@@ -85,12 +85,22 @@ def test_daily_candidates_distinguish_new_continuing_and_inactive_signals():
     assert result["candidates"][0]["continuous_active_sessions"] == 1
     assert result["candidates"][1]["continuous_active_sessions"] == 3
     assert all(row["current_signal_valid"] for row in result["candidates"])
+    assert result["sample_scope"]["symbols"] == sorted(
+        row["instrument"] for row in _report()["symbol_results"]
+    )
 
 
 def test_daily_candidates_rejects_non_20_symbol_or_failed_source_report():
     report = _report()
     report["summary"]["requested_symbols"] = 19
     with pytest.raises(ValueError, match="exactly 20"):
+        build_daily_candidates(report)
+
+
+def test_daily_candidates_rejects_duplicate_sample_instruments():
+    report = _report()
+    report["symbol_results"][1]["instrument"] = report["symbol_results"][0]["instrument"]
+    with pytest.raises(ValueError, match="20 unique sample instruments"):
         build_daily_candidates(report)
 
 
