@@ -77,6 +77,7 @@ def run_diagnostic(
             "training": False,
             "backtest": False,
             "full_market_scan": False,
+            "missing_amount_handling": "adapter_only_zero_for_czsc_rawbar; source_data_unchanged",
             "max_symbols": per_board * len(BOARD_PREFIXES),
         },
         "board_samples": {k: v for k, v in samples.items()},
@@ -87,6 +88,8 @@ def run_diagnostic(
             "first_date": str(bars["date"].min()),
             "last_date": str(bars["date"].max()),
             "exact_hfq": True,
+            "amount_null_rows": bars["amount"].null_count(),
+            "amount_null_ratio": (bars["amount"].null_count() / bars.height) if bars.height else 0.0,
         },
         "symbol_results": [],
         "source_receipts": [
@@ -107,6 +110,7 @@ def run_diagnostic(
                 "instrument": symbol,
                 "bar_count": one.height,
                 "last_bar_date": str(one["date"].max()) if one.height else None,
+                "amount_null_rows": one["amount"].null_count(),
             }
             try:
                 if one.is_empty() or not one.filter(
