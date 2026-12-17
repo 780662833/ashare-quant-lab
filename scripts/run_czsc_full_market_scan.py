@@ -282,7 +282,7 @@ def main() -> int:
             as_of_date=args.as_of_date, batch_size=args.batch_size,
             warmup_bars=args.warmup_bars,
         )
-        _atomic_write_text(json_path, json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\\n")
+        _atomic_write_text(json_path, json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\n")
         _atomic_write_csv(csv_path, report["signal_events"])
         print(json.dumps(report["summary"], ensure_ascii=False, indent=2))
         print(f"JSON: {json_path}")
@@ -294,7 +294,7 @@ def main() -> int:
             "summary": {"status": "FAIL"}, "error_type": type(exc).__name__,
             "error": str(exc)[:1000], "read_only": True,
         }
-        _atomic_write_text(json_path, json.dumps(failure, ensure_ascii=False, indent=2) + "\\n")
+        _atomic_write_text(json_path, json.dumps(failure, ensure_ascii=False, indent=2) + "\n")
         print(json.dumps(failure, ensure_ascii=False, indent=2))
         return 1
     finally:
