@@ -59,6 +59,13 @@ def build_daily_candidates(report: dict[str, Any]) -> dict[str, Any]:
     symbol_results = report.get("symbol_results")
     if not isinstance(symbol_results, list) or len(symbol_results) != EXPECTED_SYMBOLS:
         raise ValueError("source report must contain exactly 20 symbol results")
+    sample_symbols = [
+        result.get("instrument") for result in symbol_results
+        if isinstance(result, dict) and isinstance(result.get("instrument"), str)
+        and result.get("instrument")
+    ]
+    if len(sample_symbols) != EXPECTED_SYMBOLS or len(set(sample_symbols)) != EXPECTED_SYMBOLS:
+        raise ValueError("source report must contain 20 unique sample instruments")
 
     receipts = report.get("source_receipts") or []
     source_datasets = sorted({
@@ -134,6 +141,7 @@ def build_daily_candidates(report: dict[str, Any]) -> dict[str, Any]:
             "requested_symbols": EXPECTED_SYMBOLS,
             "passed_symbols": EXPECTED_SYMBOLS,
             "full_market_scan": False,
+            "symbols": sorted(sample_symbols),
         },
         "signal_semantics": (
             "Only CZSC-native signal lifecycles still active on data_date are candidates. "
